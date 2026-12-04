@@ -822,17 +822,19 @@ func waitForHealth(t *testing.T, url string) {
 }
 
 // waitRunReturn waits for the runHTTP or runStdio goroutine that sends its result
-// on errCh to return after its context was cancelled. It fails t if that takes
-// longer than 15s, or if the result is an error other than one of allowed.
+// on errCh to return after its context was cancelled. It fails t if the result is
+// an error other than one of allowed, or if the run outlasts its shutdown budget
+// (shutdownTimeout to drain, then shutdownLogoutTimeout to log out) plus a margin.
 func waitRunReturn(t *testing.T, errCh <-chan error, name string, allowed ...error) {
 	t.Helper()
+	timeout := shutdownTimeout + shutdownLogoutTimeout + 5*time.Second
 	select {
 	case err := <-errCh:
 		if err != nil && !slices.ContainsFunc(allowed, func(a error) bool { return errors.Is(err, a) }) {
 			t.Fatalf("%s returned error on shutdown: %v", name, err)
 		}
-	case <-time.After(15 * time.Second):
-		t.Fatalf("%s did not return within 15s after context cancel", name)
+	case <-time.After(timeout):
+		t.Fatalf("%s did not return within %v after context cancel", name, timeout)
 	}
 }
 
