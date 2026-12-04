@@ -60,7 +60,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Building now requires Go 1.27. The Docker builder image is `golang:1.27-alpine`,
   CI and release builds use the newest 1.27 patch release, and golangci-lint is
-  pinned to v2.14.0, which supports Go 1.27.
+  pinned to v2.15.0, which supports Go 1.27.
 - Token-based authentication now performs a startup validation check (GET
   `/monitoring/hosts/status`) during server boot in stdio and HTTP env-auth
   modes, failing fast on a bad or expired token. Like password-mode's existing
@@ -104,22 +104,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   repeated checks. `centreon_resource_submit`, which overwrites to a fixed state,
   keeps `idempotentHint`. (#91)
 - The MCP Go SDK (`github.com/modelcontextprotocol/go-sdk`) is updated to
-  v1.8.0. A client that speaks MCP protocol 2026-07-28 to this server (which
+  v1.9.0. A client that speaks MCP protocol 2026-07-28 to this server (which
   serves stateful sessions) now receives JSON-RPC error -32022 listing the
   protocol versions the server does accept, so it can fall back, instead of a
-  plain-text HTTP 400.
+  plain-text HTTP 400. A slow request, such as a tool call, whose SSE
+  response stays silent for 30 seconds now gets an SSE comment line, which
+  keeps idle-timeout proxies from dropping it and commits the HTTP 200 status.
+  Writes still fail once the 60-second write timeout has passed, so a request
+  that answers later than that is still cut off.
 - `github.com/tphakala/centreon-go-client/v2` is updated to v2.2.0, which
   requires Go 1.27.
-- `golang.org/x/sync` is updated to v0.24.0, along with the indirect
-  `golang.org/x/oauth2`, `x/sys`, `x/time` and `x/tools` modules.
+- `golang.org/x/sync` is updated to v0.25.0, along with the indirect
+  `golang.org/x/oauth2`, `x/sys` and `x/tools` modules.
 
 ### Security
 
-- In gateway mode a failed password login or token check now reaches Centreon
-  once per request. SDK v1.8.0 asks for the per-session server on every HTTP
-  request, which would have run the credential check twice per `initialize` (two
-  failed logins toward an account lockout) and rebuilt the tool registry on every
-  request; the server is now built once per created session, as before.
 - HTTP request bodies to `/mcp` are capped at 1 MiB (the SDK default is 4 MiB);
   a larger body gets HTTP 413.
 - Free text that Centreon returns to the model (plugin and check output, host and
