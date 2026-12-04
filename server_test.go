@@ -272,7 +272,10 @@ func TestRunHTTP_RejectsOversizedRequestHeaders(t *testing.T) {
 
 	cancel()
 	select {
-	case <-errCh:
+	case err := <-errCh:
+		if err != nil {
+			t.Fatalf("runHTTP returned error on shutdown: %v", err)
+		}
 	case <-time.After(15 * time.Second):
 		t.Fatal("runHTTP did not return within 15s after context cancel")
 	}
@@ -1397,7 +1400,10 @@ func TestRunHTTP_EnvToolResponseReportsRedactedHost(t *testing.T) {
 
 	cancel()
 	select {
-	case <-errCh:
+	case err := <-errCh:
+		if err != nil {
+			t.Fatalf("runHTTP returned error on shutdown: %v", err)
+		}
 	case <-time.After(15 * time.Second):
 		t.Fatal("runHTTP did not return within 15s after context cancel")
 	}
@@ -1467,7 +1473,10 @@ func TestRunStdio_ToolResponseReportsRedactedHost(t *testing.T) {
 
 	cancel()
 	select {
-	case <-errCh:
+	case err := <-errCh:
+		if err != nil && !errors.Is(err, context.Canceled) {
+			t.Fatalf("runStdio returned error: %v", err)
+		}
 	case <-time.After(15 * time.Second):
 		t.Fatal("runStdio did not return within 15s after context cancel")
 	}
@@ -2012,7 +2021,10 @@ func startGatewayRunHTTP(t *testing.T, logger *slog.Logger) string {
 	t.Cleanup(func() {
 		cancel()
 		select {
-		case <-errCh:
+		case err := <-errCh:
+			if err != nil {
+				t.Errorf("runHTTP returned error on shutdown: %v", err)
+			}
 		case <-time.After(15 * time.Second):
 			t.Error("runHTTP did not return within 15s after context cancel")
 		}
