@@ -271,14 +271,7 @@ func TestRunHTTP_RejectsOversizedRequestHeaders(t *testing.T) {
 	}
 
 	cancel()
-	select {
-	case err := <-errCh:
-		if err != nil {
-			t.Fatalf("runHTTP returned error on shutdown: %v", err)
-		}
-	case <-time.After(15 * time.Second):
-		t.Fatal("runHTTP did not return within 15s after context cancel")
-	}
+	waitRunReturn(t, errCh, "runHTTP")
 }
 
 // TestGatewayServer_HostCapBoundaryIsExclusive pins that the #76 length gate is
@@ -728,14 +721,7 @@ func TestRunHTTP_GatewayLogsOutCachedSessionsOnShutdown(t *testing.T) {
 
 	// Graceful shutdown: runHTTP must not return until the drain has completed.
 	cancel()
-	select {
-	case err := <-errCh:
-		if err != nil {
-			t.Fatalf("runHTTP returned error on shutdown: %v", err)
-		}
-	case <-time.After(15 * time.Second):
-		t.Fatal("runHTTP did not return within 15s after context cancel")
-	}
+	waitRunReturn(t, errCh, "runHTTP")
 
 	if got := logouts.Load(); got != 1 {
 		t.Fatalf("cached session should be logged out before runHTTP returns, got %d logouts", got)
@@ -833,6 +819,21 @@ func waitForHealth(t *testing.T, url string) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatal("server did not become healthy within 10s")
+}
+
+// waitRunReturn waits for the runHTTP or runStdio goroutine that sends its result
+// on errCh to return after its context was cancelled. It fails t if that takes
+// longer than 15s, or if the result is an error other than one of allowed.
+func waitRunReturn(t *testing.T, errCh <-chan error, name string, allowed ...error) {
+	t.Helper()
+	select {
+	case err := <-errCh:
+		if err != nil && !slices.ContainsFunc(allowed, func(a error) bool { return errors.Is(err, a) }) {
+			t.Fatalf("%s returned error on shutdown: %v", name, err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatalf("%s did not return within 15s after context cancel", name)
+	}
 }
 
 // TestGatewayServer_TokenCachePinsPassword is an end-to-end regression guard
@@ -1399,14 +1400,7 @@ func TestRunHTTP_EnvToolResponseReportsRedactedHost(t *testing.T) {
 	}
 
 	cancel()
-	select {
-	case err := <-errCh:
-		if err != nil {
-			t.Fatalf("runHTTP returned error on shutdown: %v", err)
-		}
-	case <-time.After(15 * time.Second):
-		t.Fatal("runHTTP did not return within 15s after context cancel")
-	}
+	waitRunReturn(t, errCh, "runHTTP")
 }
 
 // TestRunStdio_ToolResponseReportsRedactedHost pins the stdio display sink in runStdio
@@ -1472,14 +1466,7 @@ func TestRunStdio_ToolResponseReportsRedactedHost(t *testing.T) {
 	}
 
 	cancel()
-	select {
-	case err := <-errCh:
-		if err != nil && !errors.Is(err, context.Canceled) {
-			t.Fatalf("runStdio returned error: %v", err)
-		}
-	case <-time.After(15 * time.Second):
-		t.Fatal("runStdio did not return within 15s after context cancel")
-	}
+	waitRunReturn(t, errCh, "runStdio", context.Canceled)
 }
 
 func TestRunStdio_TokenPreflightRejectsBadToken(t *testing.T) {
@@ -1549,14 +1536,7 @@ func TestRunStdio_TokenPreflightSuccessProceeds(t *testing.T) {
 	_ = cs.Close()
 
 	cancel()
-	select {
-	case err := <-errCh:
-		if err != nil && !errors.Is(err, context.Canceled) {
-			t.Fatalf("runStdio returned error: %v", err)
-		}
-	case <-time.After(15 * time.Second):
-		t.Fatal("runStdio did not return within 15s after context cancel")
-	}
+	waitRunReturn(t, errCh, "runStdio", context.Canceled)
 
 	if got := statusHits.Load(); got != 1 {
 		t.Errorf("expected status endpoint to be called exactly once during preflight, got %d", got)
@@ -1635,14 +1615,7 @@ func TestRunHTTP_GatewayModeSkipsStartupPreflight(t *testing.T) {
 	waitForHealth(t, base+"/health")
 
 	cancel()
-	select {
-	case err := <-errCh:
-		if err != nil {
-			t.Fatalf("runHTTP returned error on shutdown: %v", err)
-		}
-	case <-time.After(15 * time.Second):
-		t.Fatal("runHTTP did not return within 15s after context cancel")
-	}
+	waitRunReturn(t, errCh, "runHTTP")
 
 	if got := statusHits.Load(); got != 0 {
 		t.Errorf("gateway mode should not hit status endpoint on startup, got %d hits", got)
@@ -1873,10 +1846,8 @@ func scenarioUnknownSessionID(t *testing.T, url string, _ *mcp.Server) {
 }
 
 // TestMCPHandler_BuildsServerOncePerSession pins that the tool registry is built
-// once per MCP session, not once per HTTP request. go-sdk v1.9.0 asks for the
-// server only when it creates a session (mcp/streamable.go:686); v1.8.0 also asked
-// on every request (mcp/streamable.go:349), and an SDK that does that again fails
-// this test.
+// once per MCP session, not once per HTTP request. An SDK update that asks for the
+// server on other requests too, as go-sdk v1.8.0 did, fails this test.
 func TestMCPHandler_BuildsServerOncePerSession(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -1919,14 +1890,7 @@ func startGatewayRunHTTP(t *testing.T, logger *slog.Logger) string {
 	go func() { errCh <- runHTTP(ctx, cfg, logger, nil) }()
 	t.Cleanup(func() {
 		cancel()
-		select {
-		case err := <-errCh:
-			if err != nil {
-				t.Errorf("runHTTP returned error on shutdown: %v", err)
-			}
-		case <-time.After(15 * time.Second):
-			t.Error("runHTTP did not return within 15s after context cancel")
-		}
+		waitRunReturn(t, errCh, "runHTTP")
 	})
 	base := fmt.Sprintf("http://127.0.0.1:%d", port)
 	waitForHealth(t, base+"/health")
@@ -1936,8 +1900,7 @@ func startGatewayRunHTTP(t *testing.T, logger *slog.Logger) string {
 // TestRunHTTP_GatewayFailedLoginHitsCentreonOnce pins that a gateway request whose
 // credentials Centreon rejects costs exactly one upstream attempt, so a wrong
 // password counts once toward an account lockout. It fails if an SDK update asks
-// for the server more than once per session-creating request (go-sdk v1.8.0 asked
-// twice, mcp/streamable.go:349 and :648).
+// for the server more than once per session-creating request, as go-sdk v1.8.0 did.
 func TestRunHTTP_GatewayFailedLoginHitsCentreonOnce(t *testing.T) {
 	var logins, statusHits atomic.Int32
 	fakeMux := http.NewServeMux()
