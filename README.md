@@ -9,7 +9,7 @@ Exposes 91 tools covering real-time monitoring, host and service configuration, 
 - **91 tools** across 11 categories: monitoring, operations, downtimes, acknowledgements, host config, service config, infrastructure, users, notifications, platform status, and connection testing
 - **Three transport modes**: stdio (default), HTTP (streamable), and HTTP gateway mode
 - **Structured JSON logging** via `log/slog` with configurable levels
-- **Gateway mode with token cache**: per-request Centreon credentials via HTTP headers, with an LRU token cache (50-minute TTL, bounded size) to avoid repeated logins
+- **Gateway mode with token cache**: per-client Centreon credentials via HTTP headers, with an LRU token cache (50-minute TTL, bounded size) to avoid repeated logins
 - **Self-signed certificate support**: opt-in via `CENTREON_ALLOW_SELF_SIGNED`
 - **Cross-host redirect protection**: the Centreon session token (`X-AUTH-TOKEN`) is never forwarded across an HTTP redirect to a different host, preventing credential leakage (CWE-522)
 
@@ -73,7 +73,7 @@ All configuration is via environment variables.
 | `CENTREON_ALLOWED_HOSTS`    | No       | (none)      | Gateway mode only: comma-separated allowlist of accepted `X-Centreon-Host` values. Unset or empty means any host is accepted. |
 | `LOG_LEVEL`                 | No       | `info`      | Log level: `debug`, `info`, `warn`, or `error`               |
 
-\* Either `CENTREON_TOKEN` (or `CENTREON_TOKEN_FILE`) or both `CENTREON_USERNAME` and `CENTREON_PASSWORD` (or `CENTREON_PASSWORD_FILE`) must be set. In `gateway` auth mode, credentials are supplied per-request via headers instead.
+\* Either `CENTREON_TOKEN` (or `CENTREON_TOKEN_FILE`) or both `CENTREON_USERNAME` and `CENTREON_PASSWORD` (or `CENTREON_PASSWORD_FILE`) must be set. In `gateway` auth mode, credentials are supplied by each client via headers instead.
 
 > **Note on redirects:** to protect the session token, the server never follows an HTTP redirect to a different host. Point `CENTREON_HOST` (and, in gateway mode, `X-Centreon-Host`) at the URL that serves the Centreon API directly. A host that redirects to a different hostname (for example an apex-to-`www` or a vanity-to-backend redirect) makes requests fail with `refusing cross-host redirect`; use the final resolved URL instead. Same-host redirects, including an `http` to `https` upgrade, are still followed.
 
@@ -167,9 +167,9 @@ Configure your MCP client to connect to `http://localhost:8080/mcp`.
 
 ## Gateway Mode
 
-Gateway mode is for multi-tenant or shared deployments where each request carries its own Centreon credentials. The server creates a per-request Centreon client authenticated with the supplied credentials.
+Gateway mode is for multi-tenant or shared deployments where each client supplies its own Centreon credentials. The server creates a Centreon client from the headers of the request that opens an MCP session, and later requests on that session reuse it without reading their `X-Centreon-*` headers.
 
-Enable it with `AUTH_MODE=gateway` alongside `MCP_TRANSPORT=http`. The effective Centreon host and credentials arrive per request via HTTP headers. `CENTREON_HOST` and a startup credential (`CENTREON_TOKEN`, or `CENTREON_USERNAME` + `CENTREON_PASSWORD`) are still required by `LoadConfig` but act only as placeholders. `CENTREON_HOST` is not validated at all in gateway mode, neither its scheme nor whether it names a host; each `X-Centreon-Host` is validated per request instead.
+Enable it with `AUTH_MODE=gateway` alongside `MCP_TRANSPORT=http`. The Centreon host and credentials arrive in HTTP headers on the request that opens each MCP session. `CENTREON_HOST` and a startup credential (`CENTREON_TOKEN`, or `CENTREON_USERNAME` + `CENTREON_PASSWORD`) are still required by `LoadConfig` but act only as placeholders. `CENTREON_HOST` is not validated at all in gateway mode, neither its scheme nor whether it names a host; each `X-Centreon-Host` is validated when it opens a session instead.
 
 | Header                  | Description                                         |
 |-------------------------|-----------------------------------------------------|
