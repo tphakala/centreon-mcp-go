@@ -443,10 +443,12 @@ func gracefulShutdown(serveCtx context.Context, httpServer *http.Server, sharedC
 }
 
 // newMCPHandler serves the MCP streamable-HTTP endpoint, capping request bodies
-// at maxRequestBodyBytes. go-sdk v1.9.0 calls build only when a POST without
-// Mcp-Session-Id creates a session (mcp/streamable.go:686), so build runs once per
-// session. That holds only while the handler stays stateful: a Stateless handler
-// calls build on every request (mcp/streamable.go:437).
+// at maxRequestBodyBytes. go-sdk v1.9.0 calls build once for each POST without
+// Mcp-Session-Id that passes its request checks, to create that session
+// (mcp/streamable.go:686); a nil result answers 400 and creates none (:687-693).
+// Requests that carry a session ID never call build. That holds only while the
+// handler stays stateful: a Stateless handler calls build for every POST that
+// passes those checks, with or without a session ID (mcp/streamable.go:437).
 func newMCPHandler(build func(*http.Request) *mcp.Server, logger *slog.Logger) http.Handler {
 	return mcp.NewStreamableHTTPHandler(build, &mcp.StreamableHTTPOptions{
 		Logger:              logger,
