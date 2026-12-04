@@ -110,7 +110,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   plain-text HTTP 400. A slow request, such as a tool call, whose SSE
   response stays silent for 30 seconds now gets an SSE comment line, which
   keeps idle-timeout proxies from dropping it and commits the HTTP 200 status.
-  No response can run past the 60-second write timeout.
+  Writes still fail once the 60-second write timeout has passed, so a request
+  that answers later than that is still cut off.
 - `github.com/tphakala/centreon-go-client/v2` is updated to v2.2.0, which
   requires Go 1.27.
 - `golang.org/x/sync` is updated to v0.25.0, along with the indirect
