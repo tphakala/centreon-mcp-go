@@ -1652,7 +1652,7 @@ func TestRunHTTP_GatewayModeSkipsStartupPreflight(t *testing.T) {
 	}
 }
 
-// --- go-sdk 1.8.0 bump: per-session server build, body cap, stateful rejection ---
+// --- Streamable HTTP handler: per-session server build, body cap, stateful rejection ---
 
 const (
 	testInitializeBody = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`
@@ -1873,9 +1873,10 @@ func scenarioUnknownSessionID(t *testing.T, url string, _ *mcp.Server) {
 }
 
 // TestMCPHandler_BuildsServerOncePerSession pins that the tool registry is built
-// once per MCP session, not once per HTTP request: go-sdk v1.8.0 calls getServer
-// on every request (mcp/streamable.go:349) and again to create a session
-// (:648), and newMCPHandler must keep that to one build per created session.
+// once per MCP session, not once per HTTP request. go-sdk v1.9.0 asks for the
+// server only when it creates a session (mcp/streamable.go:686); v1.8.0 also asked
+// on every request (mcp/streamable.go:349), and an SDK that does that again fails
+// this test.
 func TestMCPHandler_BuildsServerOncePerSession(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -1897,108 +1898,6 @@ func TestMCPHandler_BuildsServerOncePerSession(t *testing.T) {
 			}
 		})
 	}
-}
-
-// memoRequest returns a request carrying a fresh per-request memo, as
-// newMCPHandler attaches one to every incoming request.
-func memoRequest(t *testing.T, method, sessionID string) *http.Request {
-	t.Helper()
-	r := httptest.NewRequestWithContext(t.Context(), method, "/mcp", http.NoBody)
-	if sessionID != "" {
-		r.Header.Set("Mcp-Session-Id", sessionID)
-	}
-	return withServerMemo(r)
-}
-
-func testSessionServerNonCreatingNeverBuild(t *testing.T) {
-	t.Helper()
-	for _, tt := range []struct{ method, sid string }{
-		{http.MethodGet, "s1"},
-		{http.MethodGet, ""},
-		{http.MethodDelete, "s1"},
-		{http.MethodPost, "s1"},
-	} {
-		var calls int
-		get := sessionServer(func(*http.Request) *mcp.Server {
-			calls++
-			return mcp.NewServer(&mcp.Implementation{Name: "x", Version: "0"}, nil)
-		})
-		if got := get(memoRequest(t, tt.method, tt.sid)); got != nil {
-			t.Errorf("%s with session %q: got a server, want nil", tt.method, tt.sid)
-		}
-		if calls != 0 {
-			t.Errorf("%s with session %q: build called %d times, want 0", tt.method, tt.sid, calls)
-		}
-	}
-}
-
-func testSessionServerCreatingBuildsOnce(t *testing.T) {
-	t.Helper()
-	var calls int
-	srv := mcp.NewServer(&mcp.Implementation{Name: "x", Version: "0"}, nil)
-	get := sessionServer(func(*http.Request) *mcp.Server { calls++; return srv })
-	r := memoRequest(t, http.MethodPost, "")
-	first := get(r)
-	second := get(r)
-	if first != srv || second != srv {
-		t.Fatalf("got %p and %p, want both %p", first, second, srv)
-	}
-	if calls != 1 {
-		t.Errorf("build called %d times, want 1", calls)
-	}
-}
-
-func testSessionServerMemoizesNil(t *testing.T) {
-	t.Helper()
-	var calls int
-	get := sessionServer(func(*http.Request) *mcp.Server { calls++; return nil })
-	r := memoRequest(t, http.MethodPost, "")
-	first := get(r)
-	second := get(r)
-	if first != nil || second != nil {
-		t.Error("want nil on both calls")
-	}
-	if calls != 1 {
-		t.Errorf("build called %d times, want 1", calls)
-	}
-}
-
-func testSessionServerSeparateRequestsSeparateMemo(t *testing.T) {
-	t.Helper()
-	var calls int
-	get := sessionServer(func(*http.Request) *mcp.Server { calls++; return nil })
-	get(memoRequest(t, http.MethodPost, ""))
-	get(memoRequest(t, http.MethodPost, ""))
-	if calls != 2 {
-		t.Errorf("build called %d times across two requests, want 2", calls)
-	}
-}
-
-// testSessionServerWithoutMemoBuildsEachCall pins the fallback for a request that
-// did not pass through newMCPHandler: with no memo to share, each call builds.
-func testSessionServerWithoutMemoBuildsEachCall(t *testing.T) {
-	t.Helper()
-	var calls int
-	get := sessionServer(func(*http.Request) *mcp.Server { calls++; return nil })
-	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/mcp", http.NoBody)
-	get(r)
-	get(r)
-	if calls != 2 {
-		t.Errorf("build called %d times without a memo, want 2", calls)
-	}
-}
-
-// TestMCPHandler_SessionServerReturnsNilForNonCreatingRequests pins the
-// sessionServer predicate: only a POST without Mcp-Session-Id can create a
-// session, so every other request gets nil without running the (expensive,
-// credential-checking) build; and within one request the build runs at most once,
-// including when it returns nil (a failed login must not be retried).
-func TestMCPHandler_SessionServerReturnsNilForNonCreatingRequests(t *testing.T) {
-	t.Run("non-creating requests never build", testSessionServerNonCreatingNeverBuild)
-	t.Run("creating request builds once and repeats the same server", testSessionServerCreatingBuildsOnce)
-	t.Run("a nil build result is memoized too", testSessionServerMemoizesNil)
-	t.Run("separate requests do not share a memo", testSessionServerSeparateRequestsSeparateMemo)
-	t.Run("without a memo every call builds", testSessionServerWithoutMemoBuildsEachCall)
 }
 
 // startGatewayRunHTTP starts runHTTP in gateway mode on a free loopback port
@@ -2035,10 +1934,10 @@ func startGatewayRunHTTP(t *testing.T, logger *slog.Logger) string {
 }
 
 // TestRunHTTP_GatewayFailedLoginHitsCentreonOnce pins that a gateway request whose
-// credentials Centreon rejects costs exactly one upstream attempt. go-sdk v1.8.0
-// asks for the server twice per session-creating request (mcp/streamable.go:349
-// and :648), so without the per-request memo a wrong password would count twice
-// toward an account lockout.
+// credentials Centreon rejects costs exactly one upstream attempt, so a wrong
+// password counts once toward an account lockout. It fails if an SDK update asks
+// for the server more than once per session-creating request (go-sdk v1.8.0 asked
+// twice, mcp/streamable.go:349 and :648).
 func TestRunHTTP_GatewayFailedLoginHitsCentreonOnce(t *testing.T) {
 	var logins, statusHits atomic.Int32
 	fakeMux := http.NewServeMux()
@@ -2124,7 +2023,7 @@ func (h headerRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
 // gateway (connect, tools/list, tools/call) and pins that the per-session Centreon
 // client and tool registry are created once per session-creating POST, not once
 // per HTTP request, while the tool call is still served by the session. The
-// go-sdk v1.8.0 client opens with a server/discover POST (mcp/client.go:429) before
+// go-sdk v1.9.0 client opens with a server/discover POST (mcp/client.go:329) before
 // the legacy initialize, so the test counts the session-creating POSTs the client
 // actually sent instead of assuming one.
 func TestRunHTTP_GatewaySessionBuildsOnce(t *testing.T) {
@@ -2229,12 +2128,12 @@ func TestMCPHandler_RejectsOversizedBody(t *testing.T) {
 	})
 }
 
-// TestMCPHandler_Rejects2026ProtocolOnStatefulHandler pins the client-visible
-// change of go-sdk 1.8.0: a request that claims protocol 2026-07-28 reaches our
-// stateful handler and is rejected with JSON-RPC error -32022 listing the legacy
-// versions it does accept (go-sdk v1.8.0 mcp/streamable.go:1523-1554), instead of
-// a plain-text 400. It also pins that the handler stays stateful, which
-// sessionServer's creation predicate assumes.
+// TestMCPHandler_Rejects2026ProtocolOnStatefulHandler pins that a request claiming
+// protocol 2026-07-28 reaches our stateful handler and is rejected with JSON-RPC
+// error -32022 listing the legacy versions it does accept (go-sdk v1.9.0
+// mcp/streamable.go:1688-1717), instead of a plain-text 400. It also pins that the
+// handler stays stateful, which the once-per-session build relies on (see
+// newMCPHandler).
 func TestMCPHandler_Rejects2026ProtocolOnStatefulHandler(t *testing.T) {
 	url, _, _ := newCountingMCPServer(t)
 
