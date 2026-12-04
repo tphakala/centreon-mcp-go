@@ -107,9 +107,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   v1.9.0. A client that speaks MCP protocol 2026-07-28 to this server (which
   serves stateful sessions) now receives JSON-RPC error -32022 listing the
   protocol versions the server does accept, so it can fall back, instead of a
-  plain-text HTTP 400. A slow request, such as a tool call, now gets an SSE
-  comment line after every 30 seconds of silence so idle-timeout proxies keep
-  the stream open; the first one commits the HTTP 200 response status.
+  plain-text HTTP 400. A slow request, such as a tool call, whose SSE
+  response stays silent for 30 seconds now gets an SSE comment line, which
+  keeps idle-timeout proxies from dropping it and commits the HTTP 200 status.
+  No response can run past the 60-second write timeout.
 - `github.com/tphakala/centreon-go-client/v2` is updated to v2.2.0, which
   requires Go 1.27.
 - `golang.org/x/sync` is updated to v0.25.0, along with the indirect
