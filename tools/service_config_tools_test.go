@@ -328,6 +328,13 @@ func TestServiceUpdateHandlerFn_NoPatchCases(t *testing.T) {
 			wantText: "No changes for service 9",
 		},
 		{
+			name:       "an unchanged macro edit still sends another field",
+			in:         UpdateServiceInput{ID: 9, Comment: &comment, SetMacros: []SetMacroInput{{Name: "A", Value: new("1")}}},
+			wantGet:    true,
+			wantUpdate: true,
+			wantText:   "Updated service 9",
+		},
+		{
 			name:       "comment only does not read",
 			in:         UpdateServiceInput{ID: 9, Comment: &comment},
 			wantUpdate: true,

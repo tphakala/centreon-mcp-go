@@ -852,6 +852,22 @@ func TestHostUpdateHandlerFn_NoPatchCases(t *testing.T) {
 			wantText: "No changes for host 7",
 		},
 		{
+			name:       "an unchanged macro edit still sends another field",
+			in:         UpdateHostInput{ID: 7, Name: new("renamed"), SetMacros: []SetMacroInput{{Name: "a", Value: new("1")}}},
+			wantGet:    true,
+			wantUpdate: true,
+			wantText:   "Updated host 7",
+			check: func(t *testing.T, req *centreon.UpdateHostRequest) {
+				t.Helper()
+				if req.Macros != nil {
+					t.Errorf("Macros = %+v, want nil: the edit changed nothing", req.Macros)
+				}
+				if req.Name == nil || *req.Name != "renamed" {
+					t.Errorf("Name = %v, want the rename to be sent", req.Name)
+				}
+			},
+		},
+		{
 			name:     "removing a macro that is not direct writes nothing and says so",
 			in:       UpdateHostInput{ID: 7, RemoveMacros: []string{"INHERITED"}},
 			wantGet:  true,
