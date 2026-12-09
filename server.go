@@ -201,15 +201,21 @@ func newCentreonClient(host string, cfg *Config, logger *slog.Logger, httpClient
 	return centreon.NewClient(host, opts...)
 }
 
-// checkCredentials performs the cheapest authenticated read against the
-// Centreon API, GET /monitoring/hosts/status, the same call the
-// centreon_connection_test tool uses. It confirms in one round trip that the
-// platform is reachable and the configured credential is accepted. It returns
-// the raw client error so each caller can classify it for its own sink:
+// checkCredentials confirms in one round trip that the platform is reachable
+// and the configured credential is accepted, by reading GET /users/acl/actions,
+// the same call the centreon_connection_test tool uses. That route sits behind
+// Centreon's authenticated API firewall but its handler checks no API role
+// (centreon/centreon tag release-onprem-20261101-25.10,
+// UserController::getActionsAuthorization at
+// src/Centreon/Application/Controller/UserController.php:41), so it accepts any
+// valid credential and returns the caller's own action flags without querying
+// monitoring data. Host status counts, the earlier probe, aggregate the realtime
+// tables and can outlast httpClientTimeout on a large platform (#110). It
+// returns the raw client error so each caller can classify it for its own sink:
 // redact.Reason for the startup error paths, the typed HTTPStatus check for
 // the doctor subcommand. Callers must not print the raw error (CWE-532).
 func checkCredentials(ctx context.Context, client *centreon.Client) error {
-	_, err := client.MonitoringHosts.StatusCounts(ctx)
+	_, err := client.CurrentUser.GetACLActions(ctx)
 	return err
 }
 
@@ -272,9 +278,7 @@ func runStdio(ctx context.Context, cfg *Config, logger *slog.Logger, httpClient 
 	} else {
 		// Token mode performs no login, so an invalid or expired token would
 		// otherwise surface only on the first tool call. Validate at boot and
-		// fail fast (issue #82) via the cheapest authenticated read
-		// (StatusCounts); this also exercises realtime-monitoring access, so it
-		// is slightly stricter than the password path's plain Login.
+		// fail fast (issue #82) via checkCredentials.
 		if err := checkCredentials(ctx, client); err != nil {
 			return fmt.Errorf("centreon token validation failed (host %s): %s", safeHost(cfg.Host), redact.Reason(err))
 		}
@@ -331,9 +335,7 @@ func runHTTP(ctx context.Context, cfg *Config, logger *slog.Logger, httpClient *
 		} else {
 			// Token mode performs no login, so an invalid or expired token would
 			// otherwise surface only on the first tool call. Validate at boot and
-			// fail fast (issue #82) via the cheapest authenticated read
-			// (StatusCounts); this also exercises realtime-monitoring access, so it
-			// is slightly stricter than the password path's plain Login.
+			// fail fast (issue #82) via checkCredentials.
 			if err := checkCredentials(ctx, client); err != nil {
 				return fmt.Errorf("centreon token validation failed (host %s): %s", safeHost(cfg.Host), redact.Reason(err))
 			}

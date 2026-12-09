@@ -15,24 +15,24 @@ import (
 func RegisterConnectionTools(s *Registrar, client *centreon.Client, logger *slog.Logger, host string) {
 	addTool(s, &mcp.Tool{
 		Name:        "centreon_connection_test",
-		Description: "Verify that the configured Centreon API credentials authenticate and the API is reachable by fetching host status counts. On success the result names the connected Centreon host, with any embedded credentials redacted, or reports the literal (redacted host) when the configured URL is shaped so that the host cannot be identified without risking exposure of a credential. Takes no arguments; call this first to confirm connectivity before using other tools. Read-only.",
+		Description: "Verify that the configured Centreon API credentials authenticate and the API is reachable with a lightweight read of the current user's allowed actions, which any authenticated API user may call. On success the result names the connected Centreon host, with any embedded credentials redacted, or reports the literal (redacted host) when the configured URL is shaped so that the host cannot be identified without risking exposure of a credential. Takes no arguments; call this first to confirm connectivity before using other tools. Read-only.",
 		Annotations: readOnlyTool("Test connection"),
 	}, connectionTestHandler(client, logger, host))
 }
 
 func connectionTestHandler(client *centreon.Client, logger *slog.Logger, host string) func(ctx context.Context, req *mcp.CallToolRequest, in struct{}) (*mcp.CallToolResult, any, error) {
-	return connectionTestHandlerFn(client.MonitoringHosts.StatusCounts, logger, host)
+	return connectionTestHandlerFn(client.CurrentUser.GetACLActions, logger, host)
 }
 
-// connectionTestHandlerFn builds the connection-test handler from the status
-// fetch as a function value, so it is unit-testable without a live client. host
-// is the already-redacted display host named on success; it is never included on
-// the failure path, and no credential ever reaches it.
-func connectionTestHandlerFn(fetchStatus func(context.Context) (*centreon.HostStatusCount, error), logger *slog.Logger, host string) func(ctx context.Context, req *mcp.CallToolRequest, in struct{}) (*mcp.CallToolResult, any, error) {
+// connectionTestHandlerFn builds the connection-test handler from the
+// credential probe as a function value, so it is unit-testable without a live
+// client. host is the already-redacted display host named on success; it is
+// never included on the failure path, and no credential ever reaches it.
+func connectionTestHandlerFn(probe func(context.Context) (*centreon.ACLActions, error), logger *slog.Logger, host string) func(ctx context.Context, req *mcp.CallToolRequest, in struct{}) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
 		ctx = centreon.WithToolName(ctx, "centreon_connection_test")
 		logger.Debug("centreon_connection_test")
-		_, err := fetchStatus(ctx)
+		_, err := probe(ctx)
 		if err != nil {
 			// Classify the error before it reaches the log or the client: an
 			// upstream *url.Error can embed the base-URL credential (CWE-532;

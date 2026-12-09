@@ -65,7 +65,7 @@ func TestGatewayServer_HostAllowlist(t *testing.T) {
 	// A fake Centreon that accepts any token, so the accept cases reach a real
 	// (loopback http, hence AllowHTTP) host and clear token validation.
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /centreon/api/latest/monitoring/hosts/status", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc(credentialProbeRoute, func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{})
 	})
 	fake := httptest.NewServer(mux)
@@ -320,10 +320,10 @@ func TestGatewayServer_ValidatesTokenBeforeBuild(t *testing.T) {
 
 	const goodToken = "valid-tok-3"
 
-	var statusHits atomic.Int32
+	var probeHits atomic.Int32
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /centreon/api/latest/monitoring/hosts/status", func(w http.ResponseWriter, r *http.Request) {
-		statusHits.Add(1)
+	mux.HandleFunc(credentialProbeRoute, func(w http.ResponseWriter, r *http.Request) {
+		probeHits.Add(1)
 		if r.Header.Get("X-AUTH-TOKEN") != goodToken {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -353,7 +353,7 @@ func TestGatewayServer_ValidatesTokenBeforeBuild(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			statusHits.Store(0)
+			probeHits.Store(0)
 			cfg := &Config{AllowHTTP: true, AllowedHosts: tt.allowlist}
 			s := gatewayServer(newReq(tt.token), cfg, NewTokenCache(time.Minute), logger, nil)
 			if tt.wantNil && s != nil {
@@ -362,7 +362,7 @@ func TestGatewayServer_ValidatesTokenBeforeBuild(t *testing.T) {
 			if !tt.wantNil && s == nil {
 				t.Fatal("expected non-nil server for a valid token, got nil")
 			}
-			if got := statusHits.Load(); got != 1 {
+			if got := probeHits.Load(); got != 1 {
 				t.Errorf("expected exactly one token-validation read against Centreon, got %d", got)
 			}
 		})
@@ -381,10 +381,10 @@ func TestGatewayServer_CachesTokenValidation(t *testing.T) {
 		tokB = "cache-tok-B"
 	)
 
-	var statusHits atomic.Int32
+	var probeHits atomic.Int32
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /centreon/api/latest/monitoring/hosts/status", func(w http.ResponseWriter, r *http.Request) {
-		statusHits.Add(1)
+	mux.HandleFunc(credentialProbeRoute, func(w http.ResponseWriter, r *http.Request) {
+		probeHits.Add(1)
 		if tok := r.Header.Get("X-AUTH-TOKEN"); tok != tokA && tok != tokB {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -411,7 +411,7 @@ func TestGatewayServer_CachesTokenValidation(t *testing.T) {
 	if s := gatewayServer(newReq(tokA), cfg, cache, logger, nil); s == nil {
 		t.Fatal("request 2: expected non-nil server for a valid token")
 	}
-	if got := statusHits.Load(); got != 1 {
+	if got := probeHits.Load(); got != 1 {
 		t.Fatalf("the same token twice should validate against Centreon exactly once, got %d", got)
 	}
 
@@ -419,7 +419,7 @@ func TestGatewayServer_CachesTokenValidation(t *testing.T) {
 	if s := gatewayServer(newReq(tokB), cfg, cache, logger, nil); s == nil {
 		t.Fatal("request 3: expected non-nil server for a second valid token")
 	}
-	if got := statusHits.Load(); got != 2 {
+	if got := probeHits.Load(); got != 2 {
 		t.Fatalf("a distinct token must validate separately (token is in the cache key), got %d validations", got)
 	}
 }
@@ -945,7 +945,7 @@ func TestGatewayServer_ToolResponseReportsRedactedHost(t *testing.T) {
 	)
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /centreon/api/latest/monitoring/hosts/status", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc(credentialProbeRoute, func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{})
 	})
 	srv := httptest.NewServer(mux)
@@ -1345,7 +1345,7 @@ func TestRunHTTP_EnvToolResponseReportsRedactedHost(t *testing.T) {
 	const secret = "sup3r-s3cret-pass"
 
 	fakeMux := http.NewServeMux()
-	fakeMux.HandleFunc("GET /centreon/api/latest/monitoring/hosts/status", func(w http.ResponseWriter, _ *http.Request) {
+	fakeMux.HandleFunc(credentialProbeRoute, func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{})
 	})
 	fake := httptest.NewServer(fakeMux)
@@ -1419,7 +1419,7 @@ func TestRunStdio_ToolResponseReportsRedactedHost(t *testing.T) {
 	const secret = "sup3r-s3cret-pass"
 
 	fakeMux := http.NewServeMux()
-	fakeMux.HandleFunc("GET /centreon/api/latest/monitoring/hosts/status", func(w http.ResponseWriter, _ *http.Request) {
+	fakeMux.HandleFunc(credentialProbeRoute, func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{})
 	})
 	fake := httptest.NewServer(fakeMux)
@@ -1473,7 +1473,7 @@ func TestRunStdio_ToolResponseReportsRedactedHost(t *testing.T) {
 
 func TestRunStdio_TokenPreflightRejectsBadToken(t *testing.T) {
 	fakeMux := http.NewServeMux()
-	fakeMux.HandleFunc("GET /centreon/api/latest/monitoring/hosts/status", func(w http.ResponseWriter, _ *http.Request) {
+	fakeMux.HandleFunc(credentialProbeRoute, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"code":    401,
@@ -1506,11 +1506,11 @@ func TestRunStdio_TokenPreflightRejectsBadToken(t *testing.T) {
 }
 
 func TestRunStdio_TokenPreflightSuccessProceeds(t *testing.T) {
-	var statusHits atomic.Int32
+	var probeHits atomic.Int32
 
 	fakeMux := http.NewServeMux()
-	fakeMux.HandleFunc("GET /centreon/api/latest/monitoring/hosts/status", func(w http.ResponseWriter, _ *http.Request) {
-		statusHits.Add(1)
+	fakeMux.HandleFunc(credentialProbeRoute, func(w http.ResponseWriter, _ *http.Request) {
+		probeHits.Add(1)
 		_ = json.NewEncoder(w).Encode(map[string]any{})
 	})
 	fake := httptest.NewServer(fakeMux)
@@ -1540,14 +1540,61 @@ func TestRunStdio_TokenPreflightSuccessProceeds(t *testing.T) {
 	cancel()
 	waitRunReturn(t, errCh, "runStdio", context.Canceled)
 
-	if got := statusHits.Load(); got != 1 {
-		t.Errorf("expected status endpoint to be called exactly once during preflight, got %d", got)
+	if got := probeHits.Load(); got != 1 {
+		t.Errorf("expected credential probe to be called exactly once during preflight, got %d", got)
+	}
+}
+
+// credentialProbeRoute is the fake-Centreon route checkCredentials and
+// centreon_connection_test read.
+const credentialProbeRoute = "GET /centreon/api/latest/users/acl/actions"
+
+// TestCheckCredentials_UsesACLActions pins #110: credential validation reads
+// GET /users/acl/actions, which any authenticated user may call, and never the
+// realtime host status aggregate, which can outlast httpClientTimeout on a large
+// platform. A rejected token still fails.
+func TestCheckCredentials_UsesACLActions(t *testing.T) {
+	var probeHits atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc(credentialProbeRoute, func(w http.ResponseWriter, r *http.Request) {
+		probeHits.Add(1)
+		if r.Header.Get("X-AUTH-TOKEN") != "good" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{})
+	})
+	mux.HandleFunc("GET /centreon/api/latest/monitoring/hosts/status", func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("checkCredentials read the host status aggregate")
+		_ = json.NewEncoder(w).Encode(map[string]any{})
+	})
+	fake := httptest.NewServer(mux)
+	defer fake.Close()
+
+	for _, tc := range []struct {
+		token   string
+		wantErr bool
+	}{{"good", false}, {"bad", true}} {
+		t.Run(tc.token, func(t *testing.T) {
+			client, err := newCentreonClient(fake.URL, &Config{Token: tc.token, AllowHTTP: true}, nil, nil)
+			if err != nil {
+				t.Fatalf("newCentreonClient: %v", err)
+			}
+			before := probeHits.Load()
+			err = checkCredentials(t.Context(), client)
+			if (err != nil) != tc.wantErr {
+				t.Errorf("checkCredentials error = %v, wantErr %v", err, tc.wantErr)
+			}
+			if got := probeHits.Load() - before; got != 1 {
+				t.Errorf("expected exactly one /users/acl/actions read, got %d", got)
+			}
+		})
 	}
 }
 
 func TestRunHTTP_EnvTokenPreflightRejectsBadToken(t *testing.T) {
 	fakeMux := http.NewServeMux()
-	fakeMux.HandleFunc("GET /centreon/api/latest/monitoring/hosts/status", func(w http.ResponseWriter, _ *http.Request) {
+	fakeMux.HandleFunc(credentialProbeRoute, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"code":    401,
@@ -1584,11 +1631,11 @@ func TestRunHTTP_EnvTokenPreflightRejectsBadToken(t *testing.T) {
 func TestRunHTTP_GatewayModeSkipsStartupPreflight(t *testing.T) {
 	logger := slog.New(slog.DiscardHandler)
 
-	var statusHits, logins atomic.Int32
+	var probeHits, logins atomic.Int32
 
 	fakeMux := http.NewServeMux()
-	fakeMux.HandleFunc("GET /centreon/api/latest/monitoring/hosts/status", func(w http.ResponseWriter, _ *http.Request) {
-		statusHits.Add(1)
+	fakeMux.HandleFunc(credentialProbeRoute, func(w http.ResponseWriter, _ *http.Request) {
+		probeHits.Add(1)
 		_ = json.NewEncoder(w).Encode(map[string]any{})
 	})
 	fakeMux.HandleFunc("POST /centreon/api/latest/login", func(w http.ResponseWriter, _ *http.Request) {
@@ -1619,8 +1666,8 @@ func TestRunHTTP_GatewayModeSkipsStartupPreflight(t *testing.T) {
 	cancel()
 	waitRunReturn(t, errCh, "runHTTP")
 
-	if got := statusHits.Load(); got != 0 {
-		t.Errorf("gateway mode should not hit status endpoint on startup, got %d hits", got)
+	if got := probeHits.Load(); got != 0 {
+		t.Errorf("gateway mode should not hit the credential probe on startup, got %d hits", got)
 	}
 	if got := logins.Load(); got != 0 {
 		t.Errorf("gateway mode should not hit login endpoint on startup, got %d logins", got)
@@ -1735,14 +1782,14 @@ func inMemoryToolCount(t *testing.T, s *mcp.Server) int {
 
 // newCountingMCPServer serves newMCPHandler over httptest with a build function
 // that returns a real tool-bearing server and counts its calls. The Centreon
-// behind it is a local fake answering the status route, so tool calls never leave
-// the machine. It returns the /mcp URL, the build counter, and a reference server
-// built the same way for tool-count comparisons.
+// behind it is a local fake answering the credential probe route, so tool calls
+// never leave the machine. It returns the /mcp URL, the build counter, and a
+// reference server built the same way for tool-count comparisons.
 func newCountingMCPServer(t *testing.T) (string, *atomic.Int32, *mcp.Server) {
 	t.Helper()
 	logger := slog.New(slog.DiscardHandler)
 	fakeMux := http.NewServeMux()
-	fakeMux.HandleFunc("GET /centreon/api/latest/monitoring/hosts/status", func(w http.ResponseWriter, _ *http.Request) {
+	fakeMux.HandleFunc(credentialProbeRoute, func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{})
 	})
 	fake := httptest.NewServer(fakeMux)
@@ -1904,14 +1951,14 @@ func startGatewayRunHTTP(t *testing.T, logger *slog.Logger) string {
 // password counts once toward an account lockout. It fails if an SDK update asks
 // for the server more than once per session-creating request, as go-sdk v1.8.0 did.
 func TestRunHTTP_GatewayFailedLoginHitsCentreonOnce(t *testing.T) {
-	var logins, statusHits atomic.Int32
+	var logins, probeHits atomic.Int32
 	fakeMux := http.NewServeMux()
 	fakeMux.HandleFunc("POST /centreon/api/latest/login", func(w http.ResponseWriter, _ *http.Request) {
 		logins.Add(1)
 		w.WriteHeader(http.StatusUnauthorized)
 	})
-	fakeMux.HandleFunc("GET /centreon/api/latest/monitoring/hosts/status", func(w http.ResponseWriter, _ *http.Request) {
-		statusHits.Add(1)
+	fakeMux.HandleFunc(credentialProbeRoute, func(w http.ResponseWriter, _ *http.Request) {
+		probeHits.Add(1)
 		w.WriteHeader(http.StatusUnauthorized)
 	})
 	fake := httptest.NewServer(fakeMux)
@@ -1932,7 +1979,7 @@ func TestRunHTTP_GatewayFailedLoginHitsCentreonOnce(t *testing.T) {
 		{
 			name:    "bad token",
 			headers: map[string]string{"X-Centreon-Host": fake.URL, "X-Centreon-Token": "bad"},
-			counter: &statusHits,
+			counter: &probeHits,
 		},
 	}
 	for _, tt := range tests {
@@ -2001,7 +2048,7 @@ func TestRunHTTP_GatewaySessionBuildsOnce(t *testing.T) {
 	fakeMux.HandleFunc("GET /centreon/api/latest/logout", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
-	fakeMux.HandleFunc("GET /centreon/api/latest/monitoring/hosts/status", func(w http.ResponseWriter, _ *http.Request) {
+	fakeMux.HandleFunc(credentialProbeRoute, func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{})
 	})
 	fake := httptest.NewServer(fakeMux)

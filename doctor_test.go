@@ -16,7 +16,7 @@ import (
 
 func TestDoctorReport_HealthyTokenMode(t *testing.T) {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /centreon/api/latest/monitoring/hosts/status", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc(credentialProbeRoute, func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{})
 	})
 	mux.HandleFunc("GET /centreon/api/latest/platform/versions", func(w http.ResponseWriter, _ *http.Request) {
@@ -123,7 +123,7 @@ func runBadCredentialsTest(t *testing.T, statusCode int, useToken bool) {
 	t.Helper()
 	mux := http.NewServeMux()
 	if useToken {
-		mux.HandleFunc("GET /centreon/api/latest/monitoring/hosts/status", func(w http.ResponseWriter, _ *http.Request) {
+		mux.HandleFunc(credentialProbeRoute, func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(statusCode)
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"code":    statusCode,
@@ -221,7 +221,7 @@ func TestDoctorReport_Unreachable(t *testing.T) {
 
 func TestDoctorReport_VersionUnavailableStaysHealthy(t *testing.T) {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /centreon/api/latest/monitoring/hosts/status", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc(credentialProbeRoute, func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{})
 	})
 	mux.HandleFunc("GET /centreon/api/latest/platform/versions", func(w http.ResponseWriter, _ *http.Request) {
@@ -332,7 +332,7 @@ func TestRunDoctor_ConfigErrorExitsOne(t *testing.T) {
 
 func TestRunDoctor_TokenFromFileHealthy(t *testing.T) {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /centreon/api/latest/monitoring/hosts/status", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc(credentialProbeRoute, func(w http.ResponseWriter, r *http.Request) {
 		if got := r.Header.Get("X-AUTH-TOKEN"); got != "tok" {
 			t.Errorf("expected X-AUTH-TOKEN 'tok', got %q", got)
 		}

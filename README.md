@@ -251,7 +251,7 @@ Exit codes:
 - `0`: Healthy. Configuration is valid, connectivity and credentials are confirmed (or skipped in gateway mode), and the server is ready to run.
 - `1`: Configuration error. Required environment variables or secret files are missing, malformed, unreadable, or empty.
 - `2`: Unreachable. The Centreon platform cannot be reached (for example DNS failure, connection refused, TLS error, or non-auth HTTP error).
-- `3`: Bad credentials. The Centreon API rejected the configured credentials (HTTP 401 or 403). Note: an API token that authenticates successfully but lacks realtime-monitoring permissions also classifies as bad credentials (403).
+- `3`: Bad credentials. The Centreon API rejected the configured credentials (HTTP 401 or 403).
 
 ## Development
 

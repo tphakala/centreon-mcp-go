@@ -14,11 +14,11 @@ import (
 // passed in already redacted (the caller runs it through safeHost), so the
 // handler prints it verbatim.
 func TestConnectionTestHandlerFn_SuccessReportsHost(t *testing.T) {
-	fetch := func(context.Context) (*centreon.HostStatusCount, error) {
-		return &centreon.HostStatusCount{}, nil
+	probe := func(context.Context) (*centreon.ACLActions, error) {
+		return &centreon.ACLActions{}, nil
 	}
 
-	handler := connectionTestHandlerFn(fetch, testLogger(t), "https://centreon.example.com")
+	handler := connectionTestHandlerFn(probe, testLogger(t), "https://centreon.example.com")
 	res, _, err := handler(t.Context(), &mcp.CallToolRequest{}, struct{}{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -36,11 +36,11 @@ func TestConnectionTestHandlerFn_SuccessReportsHost(t *testing.T) {
 // the host. Credential redaction on the success path is covered by the gateway
 // end-to-end test in the main package.
 func TestConnectionTestHandlerFn_ErrorOmitsHost(t *testing.T) {
-	fetch := func(context.Context) (*centreon.HostStatusCount, error) {
+	probe := func(context.Context) (*centreon.ACLActions, error) {
 		return nil, errors.New("boom")
 	}
 
-	handler := connectionTestHandlerFn(fetch, testLogger(t), "https://centreon.example.com")
+	handler := connectionTestHandlerFn(probe, testLogger(t), "https://centreon.example.com")
 	res, _, err := handler(t.Context(), &mcp.CallToolRequest{}, struct{}{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -68,10 +68,10 @@ func TestConnectionTestHandlerFn_ErrorNeverEchoesCredential(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			fetch := func(context.Context) (*centreon.HostStatusCount, error) {
+			probe := func(context.Context) (*centreon.ACLActions, error) {
 				return nil, tc.err
 			}
-			handler := connectionTestHandlerFn(fetch, testLogger(t), "https://centreon.example.com")
+			handler := connectionTestHandlerFn(probe, testLogger(t), "https://centreon.example.com")
 			res, _, err := handler(t.Context(), &mcp.CallToolRequest{}, struct{}{})
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
