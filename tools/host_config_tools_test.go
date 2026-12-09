@@ -718,8 +718,8 @@ func TestHostUpdateHandler_MergesMacrosOnTheWire(t *testing.T) {
 		ID:      7,
 		Comment: &comment,
 		SetMacros: []SetMacroInput{
-			{Name: "a", Value: strPtr("fresh-value")},
-			{Name: "NEW", Value: strPtr("brand-new-value")},
+			{Name: "a", Value: new("fresh-value")},
+			{Name: "NEW", Value: new("brand-new-value")},
 		},
 		RemoveMacros: []string{"B"},
 	}
@@ -771,7 +771,7 @@ type hostUpdateCase struct {
 
 func runHostUpdateCase(t *testing.T, tc *hostUpdateCase) {
 	t.Helper()
-	detail := &centreon.HostDetail{ID: 7, Macros: []centreon.HostMacro{{Name: "A", Value: strPtr("1")}}}
+	detail := &centreon.HostDetail{ID: 7, Macros: []centreon.HostMacro{{Name: "A", Value: new("1")}}}
 	var gets, updates int
 	var sent *centreon.UpdateHostRequest
 	getDetail := func(_ context.Context, id int) (*centreon.HostDetail, error) {
@@ -818,7 +818,7 @@ func TestHostUpdateHandlerFn_NoPatchCases(t *testing.T) {
 	tests := []hostUpdateCase{
 		{
 			name:      "routing 404 on the detail GET",
-			in:        UpdateHostInput{ID: 7, SetMacros: []SetMacroInput{{Name: "A", Value: strPtr("2")}}},
+			in:        UpdateHostInput{ID: 7, SetMacros: []SetMacroInput{{Name: "A", Value: new("2")}}},
 			detailErr: routeNotFound,
 			wantGet:   true,
 			wantError: true,
@@ -841,13 +841,13 @@ func TestHostUpdateHandlerFn_NoPatchCases(t *testing.T) {
 		},
 		{
 			name:      "input validation error before any read",
-			in:        UpdateHostInput{ID: 7, SetMacros: []SetMacroInput{{Name: " ", Value: strPtr("x")}}},
+			in:        UpdateHostInput{ID: 7, SetMacros: []SetMacroInput{{Name: " ", Value: new("x")}}},
 			wantError: true,
 			wantText:  "a macro name must not be empty",
 		},
 		{
 			name:     "setting the stored values writes nothing",
-			in:       UpdateHostInput{ID: 7, SetMacros: []SetMacroInput{{Name: "a", Value: strPtr("1")}}},
+			in:       UpdateHostInput{ID: 7, SetMacros: []SetMacroInput{{Name: "a", Value: new("1")}}},
 			wantGet:  true,
 			wantText: "No changes for host 7",
 		},

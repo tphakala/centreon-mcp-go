@@ -8,10 +8,6 @@ import (
 	centreon "github.com/tphakala/centreon-go-client/v2"
 )
 
-func strPtr(s string) *string { return &s }
-
-func boolPtr(b bool) *bool { return &b }
-
 // keepPW is the stored password macro PW as ToMacro returns it (value masked).
 func keepPW(desc string) centreon.Macro {
 	return centreon.Macro{Name: "PW", IsPassword: true, KeepStoredPassword: true, Description: desc}
@@ -34,14 +30,14 @@ func TestMergeMacros(t *testing.T) {
 		{
 			name:        "upsert is case insensitive and keeps the stored name",
 			current:     []centreon.Macro{{Name: "HOSTVAR", Value: "old", Description: "d"}},
-			set:         []SetMacroInput{{Name: "hostvar", Value: strPtr("new")}},
+			set:         []SetMacroInput{{Name: "hostvar", Value: new("new")}},
 			want:        []centreon.Macro{{Name: "HOSTVAR", Value: "new", Description: "d"}},
 			wantChanged: true,
 		},
 		{
 			name:        "a new macro is appended after the existing ones",
 			current:     []centreon.Macro{{Name: "A", Value: "1"}, {Name: "B", Value: "2"}},
-			set:         []SetMacroInput{{Name: "NEW", Value: strPtr("x"), Description: strPtr("why")}},
+			set:         []SetMacroInput{{Name: "NEW", Value: new("x"), Description: new("why")}},
 			want:        []centreon.Macro{{Name: "A", Value: "1"}, {Name: "B", Value: "2"}, {Name: "NEW", Value: "x", Description: "why"}},
 			wantChanged: true,
 		},
@@ -69,41 +65,41 @@ func TestMergeMacros(t *testing.T) {
 		{
 			name:        "an untouched password stays keep while another macro changes",
 			current:     []centreon.Macro{keepPW(""), {Name: "A", Value: "1"}},
-			set:         []SetMacroInput{{Name: "A", Value: strPtr("2")}},
+			set:         []SetMacroInput{{Name: "A", Value: new("2")}},
 			want:        []centreon.Macro{keepPW(""), {Name: "A", Value: "2"}},
 			wantChanged: true,
 		},
 		{
 			name:        "description only change on a password keeps the stored value",
 			current:     []centreon.Macro{keepPW("old")},
-			set:         []SetMacroInput{{Name: "pw", Description: strPtr("new")}},
+			set:         []SetMacroInput{{Name: "pw", Description: new("new")}},
 			want:        []centreon.Macro{keepPW("new")},
 			wantChanged: true,
 		},
 		{
 			name:    "password to plain without a value is rejected",
 			current: []centreon.Macro{keepPW("")},
-			set:     []SetMacroInput{{Name: "PW", IsPassword: boolPtr(false)}},
+			set:     []SetMacroInput{{Name: "PW", IsPassword: new(false)}},
 			wantErr: `setMacros: macro "PW": the stored password cannot be converted to a plain macro without a new value`,
 		},
 		{
 			name:        "password to plain with a new value is accepted",
 			current:     []centreon.Macro{keepPW("")},
-			set:         []SetMacroInput{{Name: "PW", IsPassword: boolPtr(false), Value: strPtr("visible")}},
+			set:         []SetMacroInput{{Name: "PW", IsPassword: new(false), Value: new("visible")}},
 			want:        []centreon.Macro{{Name: "PW", Value: "visible"}},
 			wantChanged: true,
 		},
 		{
 			name:        "plain to password without a value carries the known value",
 			current:     []centreon.Macro{{Name: "A", Value: "known"}},
-			set:         []SetMacroInput{{Name: "A", IsPassword: boolPtr(true)}},
+			set:         []SetMacroInput{{Name: "A", IsPassword: new(true)}},
 			want:        []centreon.Macro{{Name: "A", Value: "known", IsPassword: true}},
 			wantChanged: true,
 		},
 		{
 			name:        "a new password macro with a value",
 			current:     nil,
-			set:         []SetMacroInput{{Name: "P", Value: strPtr("s3"), IsPassword: boolPtr(true)}},
+			set:         []SetMacroInput{{Name: "P", Value: new("s3"), IsPassword: new(true)}},
 			want:        []centreon.Macro{{Name: "P", Value: "s3", IsPassword: true}},
 			wantChanged: true,
 		},
@@ -115,37 +111,37 @@ func TestMergeMacros(t *testing.T) {
 		},
 		{
 			name:    "a new password macro with an empty value is rejected",
-			set:     []SetMacroInput{{Name: "P", Value: strPtr(""), IsPassword: boolPtr(true)}},
+			set:     []SetMacroInput{{Name: "P", Value: new(""), IsPassword: new(true)}},
 			wantErr: `setMacros: macro "P": a password macro needs a non-empty value`,
 		},
 		{
 			name:    "an explicit empty value on a stored password is rejected",
 			current: []centreon.Macro{keepPW("")},
-			set:     []SetMacroInput{{Name: "PW", Value: strPtr("")}},
+			set:     []SetMacroInput{{Name: "PW", Value: new("")}},
 			wantErr: `setMacros: macro "PW": omit value to keep the stored password`,
 		},
 		{
 			name:    "an empty value turning a plain macro into a password is rejected",
 			current: []centreon.Macro{{Name: "A", Value: "1"}},
-			set:     []SetMacroInput{{Name: "A", Value: strPtr(""), IsPassword: boolPtr(true)}},
+			set:     []SetMacroInput{{Name: "A", Value: new(""), IsPassword: new(true)}},
 			wantErr: `setMacros: macro "A": a password macro needs a non-empty value`,
 		},
 		{
 			name:    "a duplicate set name differing in case is rejected",
 			current: []centreon.Macro{{Name: "A", Value: "1"}},
-			set:     []SetMacroInput{{Name: "A", Value: strPtr("2")}, {Name: "a", Value: strPtr("3")}},
+			set:     []SetMacroInput{{Name: "A", Value: new("2")}, {Name: "a", Value: new("3")}},
 			wantErr: `setMacros: macro "a" is listed more than once`,
 		},
 		{
 			name:    "set and remove naming the same macro is rejected",
 			current: []centreon.Macro{{Name: "A", Value: "1"}},
-			set:     []SetMacroInput{{Name: "A", Value: strPtr("2")}},
+			set:     []SetMacroInput{{Name: "A", Value: new("2")}},
 			remove:  []string{"a"},
 			wantErr: `macro "a" is in both setMacros and removeMacros`,
 		},
 		{
 			name:    "a blank set name is rejected",
-			set:     []SetMacroInput{{Name: "  ", Value: strPtr("x")}},
+			set:     []SetMacroInput{{Name: "  ", Value: new("x")}},
 			wantErr: "setMacros: a macro name must not be empty",
 		},
 		{
@@ -157,15 +153,15 @@ func TestMergeMacros(t *testing.T) {
 			name:    "setting the values already stored changes nothing",
 			current: []centreon.Macro{{Name: "A", Value: "1", Description: "d"}, keepPW("")},
 			set: []SetMacroInput{
-				{Name: "a", Value: strPtr("1"), Description: strPtr("d")},
-				{Name: "pw", IsPassword: boolPtr(true)},
+				{Name: "a", Value: new("1"), Description: new("d")},
+				{Name: "pw", IsPassword: new(true)},
 			},
 			want: []centreon.Macro{{Name: "A", Value: "1", Description: "d"}, keepPW("")},
 		},
 		{
 			name:        "a re-sent password value always counts as a change",
 			current:     []centreon.Macro{keepPW("")},
-			set:         []SetMacroInput{{Name: "PW", Value: strPtr("same-as-before")}},
+			set:         []SetMacroInput{{Name: "PW", Value: new("same-as-before")}},
 			want:        []centreon.Macro{{Name: "PW", Value: "same-as-before", IsPassword: true}},
 			wantChanged: true,
 		},
@@ -178,13 +174,17 @@ func TestMergeMacros(t *testing.T) {
 func runMergeCase(t *testing.T, tc *mergeCase) {
 	t.Helper()
 	before := slices.Clone(tc.current)
-	got, changed, notDirect, err := mergeMacros(tc.current, tc.set, tc.remove)
+	err := validateMacroEdits(tc.set, tc.remove)
+	var plan macroPlan
+	if err == nil {
+		plan, err = mergeMacros(tc.current, tc.set, tc.remove)
+	}
 	if !slices.Equal(tc.current, before) {
 		t.Fatalf("mergeMacros mutated its current slice: %+v, was %+v", tc.current, before)
 	}
 	if tc.wantErr != "" {
 		if err == nil {
-			t.Fatalf("want error %q, got none (merged %+v)", tc.wantErr, got)
+			t.Fatalf("want error %q, got none (merged %+v)", tc.wantErr, plan.merged)
 		}
 		if !strings.Contains(err.Error(), tc.wantErr) {
 			t.Fatalf("error = %q, want it to contain %q", err.Error(), tc.wantErr)
@@ -194,14 +194,14 @@ func runMergeCase(t *testing.T, tc *mergeCase) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if !slices.Equal(got, tc.want) {
-		t.Errorf("merged = %+v, want %+v", got, tc.want)
+	if !slices.Equal(plan.merged, tc.want) {
+		t.Errorf("merged = %+v, want %+v", plan.merged, tc.want)
 	}
-	if changed != tc.wantChanged {
-		t.Errorf("changed = %v, want %v", changed, tc.wantChanged)
+	if plan.changed != tc.wantChanged {
+		t.Errorf("changed = %v, want %v", plan.changed, tc.wantChanged)
 	}
-	if !slices.Equal(notDirect, tc.wantNotDirect) {
-		t.Errorf("notDirect = %v, want %v", notDirect, tc.wantNotDirect)
+	if !slices.Equal(plan.notDirect, tc.wantNotDirect) {
+		t.Errorf("notDirect = %v, want %v", plan.notDirect, tc.wantNotDirect)
 	}
 }
 
@@ -233,30 +233,30 @@ func TestMergeMacros_IdempotentAcrossRuns(t *testing.T) {
 		set    []SetMacroInput
 		remove []string
 	}{
-		{"add a plain macro and a description", []SetMacroInput{{Name: "new", Value: strPtr("x"), Description: strPtr("n")}, {Name: "a", Description: strPtr("e")}}, nil},
+		{"add a plain macro and a description", []SetMacroInput{{Name: "new", Value: new("x"), Description: new("n")}, {Name: "a", Description: new("e")}}, nil},
 		{"remove a direct and a non-direct macro", nil, []string{"b", "nope"}},
-		{"convert a plain macro to a password without a value", []SetMacroInput{{Name: "a", IsPassword: boolPtr(true)}}, nil},
-		{"describe the stored password", []SetMacroInput{{Name: "pw", Description: strPtr("rotated")}}, nil},
+		{"convert a plain macro to a password without a value", []SetMacroInput{{Name: "a", IsPassword: new(true)}}, nil},
+		{"describe the stored password", []SetMacroInput{{Name: "pw", Description: new("rotated")}}, nil},
 	}
 	for _, e := range edits {
 		t.Run(e.name, func(t *testing.T) {
-			first, changed, _, err := mergeMacros(current, e.set, e.remove)
+			first, err := mergeMacros(current, e.set, e.remove)
 			if err != nil {
 				t.Fatalf("first run: %v", err)
 			}
-			if !changed {
+			if !first.changed {
 				t.Fatal("first run reported no change; the edit does not exercise the merge")
 			}
-			stored := storedAfter(first)
-			second, changed, _, err := mergeMacros(stored, e.set, e.remove)
+			stored := storedAfter(first.merged)
+			second, err := mergeMacros(stored, e.set, e.remove)
 			if err != nil {
 				t.Fatalf("second run: %v", err)
 			}
-			if changed {
-				t.Errorf("second run reported a change against the stored state: %+v", second)
+			if second.changed {
+				t.Errorf("second run reported a change against the stored state: %+v", second.merged)
 			}
-			if !slices.Equal(second, stored) {
-				t.Errorf("second run output = %+v, want the stored state %+v", second, stored)
+			if !slices.Equal(second.merged, stored) {
+				t.Errorf("second run output = %+v, want the stored state %+v", second.merged, stored)
 			}
 		})
 	}
@@ -266,16 +266,22 @@ func TestMergeMacros_IdempotentAcrossRuns(t *testing.T) {
 // once, separates removed names from non-direct ones, never lists a value, and
 // reports set and removed names only when the merge changed something.
 func TestMacroEditNotes(t *testing.T) {
-	set := []SetMacroInput{{Name: "NEW", Value: strPtr("do-not-print")}}
+	set := []SetMacroInput{{Name: "NEW", Value: new("do-not-print")}}
 	remove := []string{"b", "B", "zz"}
+	plan, err := mergeMacros([]centreon.Macro{{Name: "B", Value: "1"}}, set, remove)
+	if err != nil {
+		t.Fatalf("merge: %v", err)
+	}
+	c := macroEditCall{kind: "host", set: set, remove: remove}
 
-	got := macroEditNotes("host", set, remove, macroPlan{changed: true, notDirect: []string{"zz"}})
+	got := c.notes(&plan)
 	want := "; macros set: NEW; macros removed: b; not defined directly on the host, nothing removed: zz (it may be inherited from a template, which this tool does not change)"
 	if got != want {
 		t.Errorf("changed notes =\n%s\nwant\n%s", got, want)
 	}
 
-	got = macroEditNotes("service", set, remove, macroPlan{notDirect: []string{"zz"}})
+	c.kind = "service"
+	got = c.notes(&macroPlan{notDirect: []string{"zz"}})
 	want = "; not defined directly on the service, nothing removed: zz (it may be inherited from a template, which this tool does not change)"
 	if got != want {
 		t.Errorf("unchanged notes =\n%s\nwant\n%s", got, want)

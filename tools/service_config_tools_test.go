@@ -251,8 +251,8 @@ func TestServiceUpdateHandler_MergesMacrosOnTheWire(t *testing.T) {
 		ID:      9,
 		Comment: &comment,
 		SetMacros: []SetMacroInput{
-			{Name: "a", Value: strPtr("fresh-value")},
-			{Name: "NEW", Value: strPtr("brand-new-value")},
+			{Name: "a", Value: new("fresh-value")},
+			{Name: "NEW", Value: new("brand-new-value")},
 		},
 		RemoveMacros: []string{"B"},
 	}
@@ -276,7 +276,7 @@ type serviceUpdateCase struct {
 
 func runServiceUpdateCase(t *testing.T, tc *serviceUpdateCase) {
 	t.Helper()
-	detail := &centreon.ServiceDetail{ID: 9, Macros: []centreon.ServiceMacro{{Name: "A", Value: strPtr("1")}}}
+	detail := &centreon.ServiceDetail{ID: 9, Macros: []centreon.ServiceMacro{{Name: "A", Value: new("1")}}}
 	var gets, updates int
 	getDetail := func(_ context.Context, _ int) (*centreon.ServiceDetail, error) {
 		gets++
@@ -323,7 +323,7 @@ func TestServiceUpdateHandlerFn_NoPatchCases(t *testing.T) {
 		},
 		{
 			name:     "setting the stored values writes nothing",
-			in:       UpdateServiceInput{ID: 9, SetMacros: []SetMacroInput{{Name: "A", Value: strPtr("1")}}},
+			in:       UpdateServiceInput{ID: 9, SetMacros: []SetMacroInput{{Name: "A", Value: new("1")}}},
 			wantGet:  true,
 			wantText: "No changes for service 9",
 		},

@@ -401,28 +401,22 @@ func hostUpdateHandlerFn(
 		ctx = centreon.WithToolName(ctx, "centreon_host_update")
 		logger.Info("centreon_host_update", "id", in.ID, "setMacros", len(in.SetMacros), "removeMacros", len(in.RemoveMacros))
 		req := buildUpdateHostRequest(&in)
-		macroEdit := len(in.SetMacros) > 0 || len(in.RemoveMacros) > 0
-		var plan macroPlan
-		if macroEdit {
-			var err error
-			plan, err = planMacroEdit(ctx, func(ctx context.Context) ([]centreon.Macro, error) {
-				detail, derr := getDetail(ctx, in.ID)
-				if derr != nil {
-					return nil, derr
-				}
-				return toMacros(detail.Macros), nil
-			}, hostUpdateRouteMsg, in.SetMacros, in.RemoveMacros)
+		edit := macroEditCall{tool: "centreon_host_update", kind: "host", id: in.ID, routeMsg: hostUpdateRouteMsg, set: in.SetMacros, remove: in.RemoveMacros}
+		plan, fail := edit.run(ctx, logger, func(ctx context.Context) ([]centreon.Macro, error) {
+			detail, err := getDetail(ctx, in.ID)
 			if err != nil {
-				logger.Error("failed: centreon_host_update", "error", err.Error(), "id", in.ID)
-				res, anyVal := errorResult("failed to update host %d: %s", in.ID, err.Error())
-				return res, anyVal, nil
+				return nil, err
 			}
-			if plan.changed {
-				req.Macros = &plan.merged
-			}
+			return toMacros(detail.Macros), nil
+		})
+		if fail != nil {
+			return fail, nil, nil
 		}
-		if macroEdit && !plan.changed && req == (centreon.UpdateHostRequest{}) {
-			res, anyVal := successResult(logger, "centreon_host_update", "No changes for host %d%s", in.ID, macroEditNotes("host", in.SetMacros, in.RemoveMacros, plan))
+		if plan.changed {
+			req.Macros = &plan.merged
+		}
+		if plan.requested && !plan.changed && req == (centreon.UpdateHostRequest{}) {
+			res, anyVal := successResult(logger, "centreon_host_update", "No changes for host %d%s", in.ID, edit.notes(&plan))
 			return res, anyVal, nil
 		}
 		if err := update(ctx, in.ID, &req); err != nil {
@@ -431,7 +425,7 @@ func hostUpdateHandlerFn(
 			res, anyVal := errorResult("failed to update host %d: %s", in.ID, reason)
 			return res, anyVal, nil
 		}
-		res, anyVal := successResult(logger, "centreon_host_update", "Updated host %d%s", in.ID, macroEditNotes("host", in.SetMacros, in.RemoveMacros, plan))
+		res, anyVal := successResult(logger, "centreon_host_update", "Updated host %d%s", in.ID, edit.notes(&plan))
 		return res, anyVal, nil
 	}
 }

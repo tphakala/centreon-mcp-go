@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	centreon "github.com/tphakala/centreon-go-client/v2"
 )
 
@@ -105,53 +107,67 @@ func newMacroFromInput(s SetMacroInput) (centreon.Macro, error) {
 	return m, nil
 }
 
+// macroPlan is the outcome of merging macro edits into the current direct macros.
+type macroPlan struct {
+	// requested is set when the call asked for a macro edit at all.
+	requested bool
+	merged    []centreon.Macro
+	// changed is false when merged equals the current list, in which case the
+	// caller sends no macros key.
+	changed bool
+	// removed and notDirect partition the remove names, as the caller wrote them
+	// and each once: removed matched a direct macro, notDirect did not (a no-op, so
+	// a retry after a lost response does not fail).
+	removed   []string
+	notDirect []string
+}
+
 // mergeMacros applies set and remove to the macros currently defined directly on a
 // resource and returns the full direct list to send. Centreon deletes any direct
 // macro missing from a PATCH macros list (Macro/Domain/Model/MacroDifference.php:
 // 98-107, develop branch at 9165df98), so the merge always starts from the
-// complete current list.
-// Existing macros keep their stored name and position, new ones are appended in
-// input order, and current is never modified. notDirect lists the remove names
-// that matched no direct macro (as the caller wrote them): they are a no-op, so a
-// retry after a lost response does not fail. changed is false when the merged list
-// equals current, in which case the caller sends no macros key.
-func mergeMacros(current []centreon.Macro, set []SetMacroInput, remove []string) (merged []centreon.Macro, changed bool, notDirect []string, err error) {
-	if verr := validateMacroEdits(set, remove); verr != nil {
-		return nil, false, nil, verr
-	}
+// complete current list. Existing macros keep their stored name and position, new
+// ones are appended in input order, and current is never modified. The edits must
+// already have passed validateMacroEdits.
+func mergeMacros(current []centreon.Macro, set []SetMacroInput, remove []string) (macroPlan, error) {
 	work := slices.Clone(current)
 	index := make(map[string]int, len(work))
 	for i, m := range work {
-		if _, dup := index[macroKey(m.Name)]; !dup {
-			index[macroKey(m.Name)] = i
+		k := macroKey(m.Name)
+		if _, dup := index[k]; !dup {
+			index[k] = i
 		}
 	}
 	for _, s := range set {
 		if i, ok := index[macroKey(s.Name)]; ok {
-			if aerr := applySetMacro(&work[i], s); aerr != nil {
-				return nil, false, nil, aerr
+			if err := applySetMacro(&work[i], s); err != nil {
+				return macroPlan{}, err
 			}
 			continue
 		}
-		m, nerr := newMacroFromInput(s)
-		if nerr != nil {
-			return nil, false, nil, nerr
+		m, err := newMacroFromInput(s)
+		if err != nil {
+			return macroPlan{}, err
 		}
 		work = append(work, m)
 	}
-	drop, notDirect := removalTargets(index, remove)
-	merged = make([]centreon.Macro, 0, len(work))
-	for _, m := range work {
-		if !drop[macroKey(m.Name)] {
-			merged = append(merged, m)
-		}
+	drop, removed, notDirect := removalTargets(index, remove)
+	merged := work
+	if len(drop) > 0 {
+		merged = slices.DeleteFunc(slices.Clone(work), func(m centreon.Macro) bool { return drop[macroKey(m.Name)] })
 	}
-	return merged, !slices.Equal(current, merged), notDirect, nil
+	return macroPlan{
+		requested: true,
+		merged:    merged,
+		changed:   !slices.Equal(current, merged),
+		removed:   removed,
+		notDirect: notDirect,
+	}, nil
 }
 
-// removalTargets splits remove into the upper-cased names to drop (those that
-// exist in index) and the names that do not exist, each name counted once.
-func removalTargets(index map[string]int, remove []string) (drop map[string]bool, notDirect []string) {
+// removalTargets splits remove into the upper-cased names to drop, the names that
+// matched a macro in index, and the names that did not, each name counted once.
+func removalTargets(index map[string]int, remove []string) (drop map[string]bool, removed, notDirect []string) {
 	drop = make(map[string]bool, len(remove))
 	seen := make(map[string]bool, len(remove))
 	for _, name := range remove {
@@ -162,18 +178,12 @@ func removalTargets(index map[string]int, remove []string) (drop map[string]bool
 		seen[k] = true
 		if _, ok := index[k]; ok {
 			drop[k] = true
+			removed = append(removed, name)
 		} else {
 			notDirect = append(notDirect, name)
 		}
 	}
-	return drop, notDirect
-}
-
-// macroPlan is the outcome of reading the current macros and merging the edits.
-type macroPlan struct {
-	merged    []centreon.Macro
-	changed   bool
-	notDirect []string
+	return drop, removed, notDirect
 }
 
 // macroConverter is satisfied by centreon.HostMacro and centreon.ServiceMacro.
@@ -191,74 +201,74 @@ func toMacros[T macroConverter](in []T) []centreon.Macro {
 	return out
 }
 
-// planMacroEdit validates the edits, reads the current direct macros with
-// getCurrent and merges. The returned error text is safe to log and return: it is
-// the fixed routeMsg for a routing 404, the versionSensitiveReason or redact.Reason
-// classification for any other read failure, or a validation message that carries
-// only caller-supplied names. No write has happened when it returns an error.
-func planMacroEdit(
+// macroEditCall is the macro part of one update tool call. The host and service
+// update handlers share it so the read, merge and error reporting stay in step.
+type macroEditCall struct {
+	tool     string // tool name, for the log
+	kind     string // "host" or "service"
+	id       int
+	routeMsg string // fixed reason when the detail route is absent
+	set      []SetMacroInput
+	remove   []string
+}
+
+// run validates the edits, reads the current direct macros with getCurrent and
+// merges. It returns the zero plan when no macro edit was requested. On failure it
+// logs and returns the error result for the caller to return, and nothing has been
+// written. The reason is safe to log and return: the fixed routeMsg for a routing
+// 404, the versionSensitiveReason classification for any other read failure, or a
+// validation message that carries only caller-supplied names.
+func (c *macroEditCall) run(
 	ctx context.Context,
+	logger *slog.Logger,
 	getCurrent func(context.Context) ([]centreon.Macro, error),
-	routeMsg string,
-	set []SetMacroInput,
-	remove []string,
-) (macroPlan, error) {
-	if err := validateMacroEdits(set, remove); err != nil {
+) (macroPlan, *mcp.CallToolResult) {
+	if len(c.set) == 0 && len(c.remove) == 0 {
+		return macroPlan{}, nil
+	}
+	plan, err := c.plan(ctx, getCurrent)
+	if err != nil {
+		logger.Error("failed: "+c.tool, "error", err.Error(), "id", c.id)
+		res, _ := errorResult("failed to update %s %d: %s", c.kind, c.id, err.Error())
+		return macroPlan{}, res
+	}
+	return plan, nil
+}
+
+func (c *macroEditCall) plan(ctx context.Context, getCurrent func(context.Context) ([]centreon.Macro, error)) (macroPlan, error) {
+	if err := validateMacroEdits(c.set, c.remove); err != nil {
 		return macroPlan{}, err
 	}
 	current, err := getCurrent(ctx)
 	if err != nil {
 		if centreon.IsRouteNotFound(err) {
-			return macroPlan{}, errors.New(routeMsg)
+			return macroPlan{}, errors.New(c.routeMsg)
 		}
 		return macroPlan{}, errors.New(versionSensitiveReason(err))
 	}
-	merged, changed, notDirect, err := mergeMacros(current, set, remove)
-	if err != nil {
-		return macroPlan{}, err
-	}
-	return macroPlan{merged: merged, changed: changed, notDirect: notDirect}, nil
+	return mergeMacros(current, c.set, c.remove)
 }
 
-// macroEditNotes builds the success-text suffix. It echoes only names the caller
-// supplied, never stored names or values. The set and removed lists are reported
-// only when the merge changed something. kind is "host" or "service".
-func macroEditNotes(kind string, set []SetMacroInput, remove []string, plan macroPlan) string {
+// notes builds the success-text suffix. It echoes only names the caller supplied,
+// never stored names or values. The set and removed lists are reported only when
+// the merge changed something.
+func (c *macroEditCall) notes(plan *macroPlan) string {
 	var b strings.Builder
 	if plan.changed {
-		if len(set) > 0 {
-			names := make([]string, 0, len(set))
-			for _, s := range set {
+		if len(c.set) > 0 {
+			names := make([]string, 0, len(c.set))
+			for _, s := range c.set {
 				names = append(names, s.Name)
 			}
 			fmt.Fprintf(&b, "; macros set: %s", strings.Join(names, ", "))
 		}
-		if removed := removedNames(remove, plan.notDirect); len(removed) > 0 {
-			fmt.Fprintf(&b, "; macros removed: %s", strings.Join(removed, ", "))
+		if len(plan.removed) > 0 {
+			fmt.Fprintf(&b, "; macros removed: %s", strings.Join(plan.removed, ", "))
 		}
 	}
 	if len(plan.notDirect) > 0 {
 		fmt.Fprintf(&b, "; not defined directly on the %s, nothing removed: %s (it may be inherited from a template, which this tool does not change)",
-			kind, strings.Join(plan.notDirect, ", "))
+			c.kind, strings.Join(plan.notDirect, ", "))
 	}
 	return b.String()
-}
-
-// removedNames returns the remove names that were actually removed: each name once,
-// minus those reported as not direct.
-func removedNames(remove, notDirect []string) []string {
-	skip := make(map[string]bool, len(remove)+len(notDirect))
-	for _, n := range notDirect {
-		skip[macroKey(n)] = true
-	}
-	var out []string
-	for _, n := range remove {
-		k := macroKey(n)
-		if skip[k] {
-			continue
-		}
-		skip[k] = true
-		out = append(out, n)
-	}
-	return out
 }
