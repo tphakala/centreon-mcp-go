@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-12-09
+
 ### Fixed
 
 - Token validation at startup (stdio and HTTP env-auth mode), per-session token
@@ -215,6 +217,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Initial tagged release.
 
-[Unreleased]: https://github.com/tphakala/centreon-mcp-go/compare/v2.0.0...HEAD
+[Unreleased]: https://github.com/tphakala/centreon-mcp-go/compare/v2.0.1...HEAD
+[2.0.1]: https://github.com/tphakala/centreon-mcp-go/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/tphakala/centreon-mcp-go/compare/v1.0.0...v2.0.0
 [1.0.0]: https://github.com/tphakala/centreon-mcp-go/releases/tag/v1.0.0
