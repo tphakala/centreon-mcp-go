@@ -56,7 +56,7 @@ func TestConnectionTestHandlerFn_ErrorOmitsHost(t *testing.T) {
 // TestConnectionTestHandlerFn_ErrorNeverEchoesCredential pins #71 for this tool:
 // a client-call error carrying the base-URL credential must be classified before
 // it reaches the response, so neither the mis-parsed password nor the username
-// leaks. Deleting the redact.Reason call at connection_tools.go:37 turns this red.
+// leaks. Deleting the redact.Reason call in connectionTestHandlerFn turns this red.
 func TestConnectionTestHandlerFn_ErrorNeverEchoesCredential(t *testing.T) {
 	cases := []struct {
 		name string
