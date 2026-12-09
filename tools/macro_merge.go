@@ -18,7 +18,7 @@ import (
 type SetMacroInput struct {
 	Name        string  `json:"name"                  jsonschema:"Macro name. Matched case-insensitively against the macros defined directly on the resource"`
 	Value       *string `json:"value,omitempty"       jsonschema:"New value. Required for a new macro. Omit it to keep the stored value; for a password macro omitting it keeps the stored password"`
-	IsPassword  *bool   `json:"isPassword,omitempty"  jsonschema:"Whether the value is a password. Omit to keep the current setting. Turning a stored password into a plain macro needs a new value"`
+	IsPassword  *bool   `json:"isPassword,omitempty"  jsonschema:"Whether the value is a password. Omit to keep the current setting. Turning a stored password into a plain macro needs a new non-empty value"`
 	Description *string `json:"description,omitempty" jsonschema:"Macro description. Omit to keep the current description"`
 }
 
@@ -71,15 +71,15 @@ func applySetMacro(m *centreon.Macro, s SetMacroInput) error {
 	}
 	switch {
 	case s.Value != nil:
-		if password && *s.Value == "" {
-			if m.KeepStoredPassword {
-				return setMacroErr(s.Name, "omit value to keep the stored password")
-			}
+		if *s.Value == "" && m.KeepStoredPassword {
+			return setMacroErr(s.Name, "a stored password cannot be replaced by an empty value; give a non-empty value, or omit value to keep it")
+		}
+		if *s.Value == "" && password {
 			return setMacroErr(s.Name, "a password macro needs a non-empty value")
 		}
 		m.Value, m.KeepStoredPassword = *s.Value, false
 	case m.KeepStoredPassword && !password:
-		return setMacroErr(s.Name, "the stored password cannot be converted to a plain macro without a new value")
+		return setMacroErr(s.Name, "the stored password cannot be converted to a plain macro without a new non-empty value")
 	}
 	m.IsPassword = password
 	if s.Description != nil {

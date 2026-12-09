@@ -80,7 +80,7 @@ func TestMergeMacros(t *testing.T) {
 			name:    "password to plain without a value is rejected",
 			current: []centreon.Macro{keepPW("")},
 			set:     []SetMacroInput{{Name: "PW", IsPassword: new(false)}},
-			wantErr: `setMacros: macro "PW": the stored password cannot be converted to a plain macro without a new value`,
+			wantErr: `setMacros: macro "PW": the stored password cannot be converted to a plain macro without a new non-empty value`,
 		},
 		{
 			name:        "password to plain with a new value is accepted",
@@ -118,7 +118,13 @@ func TestMergeMacros(t *testing.T) {
 			name:    "an explicit empty value on a stored password is rejected",
 			current: []centreon.Macro{keepPW("")},
 			set:     []SetMacroInput{{Name: "PW", Value: new("")}},
-			wantErr: `setMacros: macro "PW": omit value to keep the stored password`,
+			wantErr: `setMacros: macro "PW": a stored password cannot be replaced by an empty value`,
+		},
+		{
+			name:    "an explicit empty plain value on a stored password is rejected",
+			current: []centreon.Macro{keepPW("")},
+			set:     []SetMacroInput{{Name: "PW", IsPassword: new(false), Value: new("")}},
+			wantErr: `setMacros: macro "PW": a stored password cannot be replaced by an empty value`,
 		},
 		{
 			name:    "an empty value turning a plain macro into a password is rejected",
