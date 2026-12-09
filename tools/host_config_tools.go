@@ -19,7 +19,7 @@ func RegisterHostConfigTools(s *Registrar, client *centreon.Client, logger *slog
 
 	addTool(s, &mcp.Tool{
 		Name:        "centreon_host_get",
-		Description: "Fetch the full stored configuration of a single host by its numeric ID, including address, templates, groups, categories, check settings, and the custom macros defined directly on the host. Use this when you already know the host ID; to search or page through hosts use centreon_host_list (which omits macros), and for current up/down monitoring state use centreon_monitoring_host_get. Requires id and returns configuration only, never live status. Custom macros come from the per-host detail endpoint added in Centreon 25.10; against an older Centreon the tool still returns the host but without the macros field. Read-only.",
+		Description: "Fetch the full stored configuration of a single host by its numeric ID, including address, templates, groups, categories, check settings, and the custom macros defined directly on the host. Use this when you already know the host ID; to search or page through hosts use centreon_host_list (which omits macros), and for current up/down monitoring state use centreon_monitoring_host_get. Requires id and returns configuration only, never live status. Custom macros come from the per-host detail endpoint added in Centreon 25.10; against an older Centreon the tool still returns the host but without the macros field. The macros field lists only the macros defined directly on the host. Set includeInherited to true to add effective_macros, the macros that apply to the host: each entry has name, value, is_password, description, inherited, and source (the host itself, or the template that owns the winning definition). Password values are always null because Centreon never returns them, an inherited macro hidden by a macro of the same name that comes first is omitted, and check command macros are not included. With includeInherited the call costs one extra request for the host plus one per template, and it fails instead of falling back when the detail route is missing; retry without it then. Read-only.",
 		Annotations: readOnlyTool("Get host"),
 	}, hostGetHandler(client, logger))
 
@@ -31,7 +31,7 @@ func RegisterHostConfigTools(s *Registrar, client *centreon.Client, logger *slog
 
 	addTool(s, &mcp.Tool{
 		Name:        "centreon_host_update",
-		Description: "Modify selected fields of an existing host such as name, address, check command, check intervals, or activation, leaving unspecified fields untouched. Use this to edit a host previously added with centreon_host_create; to create a host use centreon_host_create and to remove one use centreon_host_delete. Requires id, applies a partial update, and the change stays configuration-only until pushed live with centreon_poller_apply. Writes to Centreon.",
+		Description: "Modify selected fields of an existing host such as name, address, comment, check command, check intervals, or activation, leaving unspecified fields untouched, and add, change, or remove its custom macros with setMacros and removeMacros. Use this to edit a host previously added with centreon_host_create; to create a host use centreon_host_create and to remove one use centreon_host_delete. Requires id, applies a partial update, and the change stays configuration-only until pushed live with centreon_poller_apply. Macro edits are merged into the macros defined directly on the host, so untouched macros and stored passwords are kept: setMacros matches names case-insensitively and needs a value only for a new macro or a new password, and removeMacros ignores a name that is not a direct macro (it may be inherited from a template). Centreon does not keep a direct macro whose value and password flag equal the inherited one, nor a non-password direct macro with an empty value that the check command defines, and removing a direct macro makes the inherited value, if any, effective. Macro edits first read the host and then write its full macro set, so a concurrent edit made between the read and the write can be overwritten, and they need the per-host detail route, which the other fields do not. Writes to Centreon.",
 		Annotations: updateTool("Update host"),
 	}, hostUpdateHandler(client, logger))
 
@@ -133,9 +133,15 @@ func RegisterHostConfigTools(s *Registrar, client *centreon.Client, logger *slog
 
 	addTool(s, &mcp.Tool{
 		Name:        "centreon_host_template_list",
-		Description: "Retrieve a paginated list of host templates, the reusable blueprints that hosts inherit checks, macros, and settings from. Use this to find template IDs to pass in the templates field of centreon_host_create; this server exposes host templates as a read-only listing with no get, create, update, or delete counterpart. Supports page (default 1), limit (default 30, max 100), and name search, and returns stored configuration only. Read-only.",
+		Description: "Retrieve a paginated list of host templates, the reusable blueprints that hosts inherit checks, macros, and settings from. Use this to find template IDs to pass in the templates field of centreon_host_create or to centreon_host_template_get, which returns one template's macros and parent templates; host templates cannot be created, updated, or deleted through this server. Supports page (default 1), limit (default 30, max 100), and name search, and returns stored configuration only. Read-only.",
 		Annotations: readOnlyTool("List host templates"),
 	}, hostTemplateListHandler(client, logger))
+
+	addTool(s, &mcp.Tool{
+		Name:        "centreon_host_template_get",
+		Description: "Fetch the stored configuration of a single host template by its numeric ID, including the custom macros defined on it (password values are null because Centreon never returns them) and its parent templates in the templates field. Use this to see what a template contributes to the hosts that inherit from it; to find template IDs use centreon_host_template_list. Requires id and returns configuration only. On a Centreon without the per-template detail route the tool reports it as unsupported on this Centreon version. Read-only.",
+		Annotations: readOnlyTool("Get host template"),
+	}, hostTemplateGetHandler(client, logger))
 }
 
 // MacroInput represents a custom macro.
@@ -171,6 +177,16 @@ type UpdateHostInput struct {
 	RetryCheckInterval  *int    `json:"retryCheckInterval,omitempty"    jsonschema:"Retry check interval in seconds"`
 	ActiveCheckEnabled  *int    `json:"activeCheckEnabled,omitempty"    jsonschema:"Active check toggle (0=default, 1=enabled, 2=disabled)"`
 	IsActivated         *bool   `json:"isActivated,omitempty"           jsonschema:"Whether the host is activated"`
+	Comment             *string `json:"comment,omitempty"               jsonschema:"Host comment"`
+
+	SetMacros    []SetMacroInput `json:"setMacros,omitempty"    jsonschema:"Macros to add or change on the host. Names match case-insensitively. A value is needed only for a new macro or a new password; omit it to keep what is stored"`
+	RemoveMacros []string        `json:"removeMacros,omitempty" jsonschema:"Names of macros defined directly on the host to remove, matched case-insensitively. A name that is not a direct macro is ignored"`
+}
+
+// HostGetInput is the input for the centreon_host_get tool.
+type HostGetInput struct {
+	ID               int  `json:"id"                         jsonschema:"Host ID"`
+	IncludeInherited bool `json:"includeInherited,omitempty" jsonschema:"Also return effective_macros: the host's own macros plus those inherited from its templates. Costs one extra request per template"`
 }
 
 // CreateHostGroupInput is the input for the centreon_host_group_create tool.
@@ -229,17 +245,25 @@ func hostListHandler(client *centreon.Client, logger *slog.Logger) func(ctx cont
 // getByID, the version-independent list lookup that returns the host without
 // macros (and answers its own not-found error when the host really is gone). Any
 // non-404 detail error is returned as-is, without a second call.
+//
+// With includeInherited the handler adds effective_macros through resolve. That
+// path never falls back: a detail 404 is an error with a hint, because silently
+// dropping the flag would hand the caller a result that looks complete.
 func hostGetHandlerFn(
 	getDetail func(context.Context, int) (*centreon.HostDetail, error),
 	getByID func(context.Context, int) (*centreon.Host, error),
+	resolve func(context.Context, int) ([]centreon.EffectiveMacro, error),
 	logger *slog.Logger,
-) func(ctx context.Context, req *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
-	return func(ctx context.Context, _ *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
+) func(ctx context.Context, req *mcp.CallToolRequest, in HostGetInput) (*mcp.CallToolResult, any, error) {
+	return func(ctx context.Context, _ *mcp.CallToolRequest, in HostGetInput) (*mcp.CallToolResult, any, error) {
 		ctx = centreon.WithToolName(ctx, "centreon_host_get")
-		logger.Debug("centreon_host_get", "id", in.ID)
+		logger.Debug("centreon_host_get", "id", in.ID, "includeInherited", in.IncludeInherited)
 
 		detail, err := getDetail(ctx, in.ID)
 		if err == nil {
+			if in.IncludeInherited {
+				return hostGetWithInherited(ctx, logger, resolve, in.ID, detail)
+			}
 			res, anyVal := jsonResult(detail)
 			return res, anyVal, nil
 		}
@@ -247,6 +271,12 @@ func hostGetHandlerFn(
 			reason := redact.Reason(err)
 			logger.Error("failed: centreon_host_get", "error", reason, "id", in.ID)
 			res, anyVal := errorResult("failed to get host %d: %s", in.ID, reason)
+			return res, anyVal, nil
+		}
+		if in.IncludeInherited {
+			reason := versionSensitiveReason(err)
+			logger.Error("failed: centreon_host_get", "error", reason, "id", in.ID)
+			res, anyVal := errorResult("failed to get host %d: %s; retry without includeInherited", in.ID, reason)
 			return res, anyVal, nil
 		}
 
@@ -265,8 +295,41 @@ func hostGetHandlerFn(
 	}
 }
 
-func hostGetHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
-	return hostGetHandlerFn(client.Hosts.Get, client.Hosts.GetByID, logger)
+// hostDetailWithEffective is the centreon_host_get output with includeInherited:
+// the unchanged HostDetail keys (the embedded pointer flattens) plus
+// effective_macros.
+type hostDetailWithEffective struct {
+	*centreon.HostDetail
+	EffectiveMacros []centreon.EffectiveMacro `json:"effective_macros"`
+}
+
+// hostGetWithInherited resolves the effective macros for a host whose detail was
+// read, and returns the detail with effective_macros added. A resolve failure is an
+// error, classified with versionSensitiveReason because a template detail route can
+// be absent on an older Centreon.
+func hostGetWithInherited(
+	ctx context.Context,
+	logger *slog.Logger,
+	resolve func(context.Context, int) ([]centreon.EffectiveMacro, error),
+	id int,
+	detail *centreon.HostDetail,
+) (*mcp.CallToolResult, any, error) {
+	eff, err := resolve(ctx, id)
+	if err != nil {
+		reason := versionSensitiveReason(err)
+		logger.Error("failed: centreon_host_get", "error", reason, "id", id)
+		res, anyVal := errorResult("failed to resolve inherited macros for host %d: %s; retry without includeInherited", id, reason)
+		return res, anyVal, nil
+	}
+	if eff == nil {
+		eff = []centreon.EffectiveMacro{}
+	}
+	res, anyVal := jsonResult(hostDetailWithEffective{HostDetail: detail, EffectiveMacros: eff})
+	return res, anyVal, nil
+}
+
+func hostGetHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in HostGetInput) (*mcp.CallToolResult, any, error) {
+	return hostGetHandlerFn(client.Hosts.Get, client.Hosts.GetByID, client.Hosts.ResolveMacros, logger)
 }
 
 func hostCreateHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in CreateHostInput) (*mcp.CallToolResult, any, error) {
@@ -301,30 +364,80 @@ func hostCreateHandler(client *centreon.Client, logger *slog.Logger) func(ctx co
 	}
 }
 
-func hostUpdateHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in UpdateHostInput) (*mcp.CallToolResult, any, error) {
+// hostUpdateRouteMsg is the fixed reason when a macro edit cannot read the host.
+const hostUpdateRouteMsg = "editing macros requires a Centreon version with GET /configuration/hosts/{id}; nothing was changed"
+
+// buildUpdateHostRequest maps the scalar input fields to the client request. It
+// never sets Macros: that is the merge's decision.
+func buildUpdateHostRequest(in *UpdateHostInput) centreon.UpdateHostRequest {
+	return centreon.UpdateHostRequest{
+		Name:                in.Name,
+		Alias:               in.Alias,
+		Address:             in.Address,
+		Comment:             in.Comment,
+		CheckCommandID:      in.CheckCommandID,
+		MaxCheckAttempts:    in.MaxCheckAttempts,
+		NormalCheckInterval: in.NormalCheckInterval,
+		RetryCheckInterval:  in.RetryCheckInterval,
+		ActiveCheckEnabled:  in.ActiveCheckEnabled,
+		IsActivated:         in.IsActivated,
+	}
+}
+
+// hostUpdateHandlerFn implements centreon_host_update. A macro edit (setMacros or
+// removeMacros) first reads the host's direct macros through getDetail, merges the
+// edit into them, and sends the full merged list only when it differs from what is
+// stored. A failed read or an invalid edit returns an error before any write, so
+// the call is all or nothing, and without a macro edit there is no read and no
+// macros key. When a macro edit changes nothing and no other field is set, no
+// update is sent; a call without any field keeps sending the empty update it always
+// did. getDetail and update are injected for testing.
+func hostUpdateHandlerFn(
+	getDetail func(context.Context, int) (*centreon.HostDetail, error),
+	update func(context.Context, int, *centreon.UpdateHostRequest) error,
+	logger *slog.Logger,
+) func(ctx context.Context, req *mcp.CallToolRequest, in UpdateHostInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in UpdateHostInput) (*mcp.CallToolResult, any, error) {
 		ctx = centreon.WithToolName(ctx, "centreon_host_update")
-		logger.Info("centreon_host_update", "id", in.ID)
-		req := centreon.UpdateHostRequest{
-			Name:                in.Name,
-			Alias:               in.Alias,
-			Address:             in.Address,
-			CheckCommandID:      in.CheckCommandID,
-			MaxCheckAttempts:    in.MaxCheckAttempts,
-			NormalCheckInterval: in.NormalCheckInterval,
-			RetryCheckInterval:  in.RetryCheckInterval,
-			ActiveCheckEnabled:  in.ActiveCheckEnabled,
-			IsActivated:         in.IsActivated,
+		logger.Info("centreon_host_update", "id", in.ID, "setMacros", len(in.SetMacros), "removeMacros", len(in.RemoveMacros))
+		req := buildUpdateHostRequest(&in)
+		macroEdit := len(in.SetMacros) > 0 || len(in.RemoveMacros) > 0
+		var plan macroPlan
+		if macroEdit {
+			var err error
+			plan, err = planMacroEdit(ctx, func(ctx context.Context) ([]centreon.Macro, error) {
+				detail, derr := getDetail(ctx, in.ID)
+				if derr != nil {
+					return nil, derr
+				}
+				return toMacros(detail.Macros), nil
+			}, hostUpdateRouteMsg, in.SetMacros, in.RemoveMacros)
+			if err != nil {
+				logger.Error("failed: centreon_host_update", "error", err.Error(), "id", in.ID)
+				res, anyVal := errorResult("failed to update host %d: %s", in.ID, err.Error())
+				return res, anyVal, nil
+			}
+			if plan.changed {
+				req.Macros = &plan.merged
+			}
 		}
-		if err := client.Hosts.Update(ctx, in.ID, &req); err != nil {
+		if macroEdit && !plan.changed && req == (centreon.UpdateHostRequest{}) {
+			res, anyVal := successResult(logger, "centreon_host_update", "No changes for host %d%s", in.ID, macroEditNotes("host", in.SetMacros, in.RemoveMacros, plan))
+			return res, anyVal, nil
+		}
+		if err := update(ctx, in.ID, &req); err != nil {
 			reason := redact.Reason(err)
 			logger.Error("failed: centreon_host_update", "error", reason, "id", in.ID)
 			res, anyVal := errorResult("failed to update host %d: %s", in.ID, reason)
 			return res, anyVal, nil
 		}
-		res, anyVal := successResult(logger, "centreon_host_update", "Updated host %d", in.ID)
+		res, anyVal := successResult(logger, "centreon_host_update", "Updated host %d%s", in.ID, macroEditNotes("host", in.SetMacros, in.RemoveMacros, plan))
 		return res, anyVal, nil
 	}
+}
+
+func hostUpdateHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in UpdateHostInput) (*mcp.CallToolResult, any, error) {
+	return hostUpdateHandlerFn(client.Hosts.Get, client.Hosts.Update, logger)
 }
 
 func hostDeleteHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
@@ -628,4 +741,30 @@ func hostTemplateListHandler(client *centreon.Client, logger *slog.Logger) func(
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in ListInput) (*mcp.CallToolResult, any, error) {
 		return commonListHandler(ctx, logger, "centreon_host_template_list", in, client.HostTemplates.List)
 	}
+}
+
+// hostTemplateGetHandlerFn implements centreon_host_template_get. The per-template
+// detail route may be absent on an older Centreon, so errors use
+// versionSensitiveReason.
+func hostTemplateGetHandlerFn(
+	getDetail func(context.Context, int) (*centreon.HostTemplateDetail, error),
+	logger *slog.Logger,
+) func(ctx context.Context, req *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
+	return func(ctx context.Context, _ *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
+		ctx = centreon.WithToolName(ctx, "centreon_host_template_get")
+		logger.Debug("centreon_host_template_get", "id", in.ID)
+		detail, err := getDetail(ctx, in.ID)
+		if err != nil {
+			reason := versionSensitiveReason(err)
+			logger.Error("failed: centreon_host_template_get", "error", reason, "id", in.ID)
+			res, anyVal := errorResult("failed to get host template %d: %s", in.ID, reason)
+			return res, anyVal, nil
+		}
+		res, anyVal := jsonResult(detail)
+		return res, anyVal, nil
+	}
+}
+
+func hostTemplateGetHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
+	return hostTemplateGetHandlerFn(client.HostTemplates.Get, logger)
 }

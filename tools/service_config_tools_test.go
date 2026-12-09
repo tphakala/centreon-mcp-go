@@ -233,3 +233,144 @@ func TestServiceGetHandler_SendsPath(t *testing.T) {
 		t.Errorf("path = %q, want suffix /configuration/services/8", gotPath)
 	}
 }
+
+// ---- Service update: comment, setMacros, removeMacros ----
+
+const macroWireServiceDetail = `{"id":9,"name":"ping","macros":[` +
+	`{"name":"A","value":"a-stored-value","is_password":false,"description":"d"},` +
+	`{"name":"PW","value":null,"is_password":true},` +
+	`{"name":"B","value":"b-stored-value","is_password":false}]}`
+
+// TestServiceUpdateHandler_MergesMacrosOnTheWire is the service twin of the host
+// wire test. It catches a host/service wiring swap and a ServiceMacro conversion
+// bug (a masked password turned into "" instead of null).
+func TestServiceUpdateHandler_MergesMacrosOnTheWire(t *testing.T) {
+	client, w := newMacroWireClient(t, "/configuration/services/9", macroWireServiceDetail)
+	comment := "managed"
+	in := UpdateServiceInput{
+		ID:      9,
+		Comment: &comment,
+		SetMacros: []SetMacroInput{
+			{Name: "a", Value: strPtr("fresh-value")},
+			{Name: "NEW", Value: strPtr("brand-new-value")},
+		},
+		RemoveMacros: []string{"B"},
+	}
+	res, _, err := serviceUpdateHandler(client, testLogger(t))(t.Context(), &mcp.CallToolRequest{}, in)
+	if err != nil {
+		t.Fatalf("handler returned error: %v", err)
+	}
+	assertMacroEditOutcome(t, w, res, wantMergedMacros, "Updated service 9")
+}
+
+// serviceUpdateCase is one row of TestServiceUpdateHandlerFn_NoPatchCases.
+type serviceUpdateCase struct {
+	name       string
+	in         UpdateServiceInput
+	detailErr  error
+	wantGet    bool
+	wantUpdate bool
+	wantError  bool
+	wantText   string
+}
+
+func runServiceUpdateCase(t *testing.T, tc *serviceUpdateCase) {
+	t.Helper()
+	detail := &centreon.ServiceDetail{ID: 9, Macros: []centreon.ServiceMacro{{Name: "A", Value: strPtr("1")}}}
+	var gets, updates int
+	getDetail := func(_ context.Context, _ int) (*centreon.ServiceDetail, error) {
+		gets++
+		if tc.detailErr != nil {
+			return nil, tc.detailErr
+		}
+		return detail, nil
+	}
+	update := func(_ context.Context, _ int, req *centreon.UpdateServiceRequest) error {
+		updates++
+		if req.Macros != nil {
+			t.Errorf("Macros = %+v, want nil", req.Macros)
+		}
+		return nil
+	}
+	res, _, err := serviceUpdateHandlerFn(getDetail, update, testLogger(t))(t.Context(), &mcp.CallToolRequest{}, tc.in)
+	if err != nil {
+		t.Fatalf("handler returned error: %v", err)
+	}
+	if res.IsError != tc.wantError {
+		t.Fatalf("IsError = %v, want %v: %s", res.IsError, tc.wantError, textOf(t, res))
+	}
+	if (gets > 0) != tc.wantGet || (updates > 0) != tc.wantUpdate {
+		t.Errorf("detail GETs = %d, updates = %d, want called=%v and %v", gets, updates, tc.wantGet, tc.wantUpdate)
+	}
+	if !strings.Contains(textOf(t, res), tc.wantText) {
+		t.Errorf("text = %q, want it to contain %q", textOf(t, res), tc.wantText)
+	}
+}
+
+// TestServiceUpdateHandlerFn_NoPatchCases covers the service-specific branches:
+// the route-not-found message names the service route, a comment-only edit does
+// not read, and an unchanged merge writes nothing.
+func TestServiceUpdateHandlerFn_NoPatchCases(t *testing.T) {
+	comment := "c"
+	tests := []serviceUpdateCase{
+		{
+			name:      "routing 404 on the detail GET",
+			in:        UpdateServiceInput{ID: 9, RemoveMacros: []string{"A"}},
+			detailErr: &centreon.APIError{HTTPStatus: http.StatusNotFound, Message: `No route found for "GET /centreon/api/latest/configuration/services/9"`},
+			wantGet:   true,
+			wantError: true,
+			wantText:  "requires a Centreon version with GET /configuration/services/{id}; nothing was changed",
+		},
+		{
+			name:     "setting the stored values writes nothing",
+			in:       UpdateServiceInput{ID: 9, SetMacros: []SetMacroInput{{Name: "A", Value: strPtr("1")}}},
+			wantGet:  true,
+			wantText: "No changes for service 9",
+		},
+		{
+			name:       "comment only does not read",
+			in:         UpdateServiceInput{ID: 9, Comment: &comment},
+			wantUpdate: true,
+			wantText:   "Updated service 9",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) { runServiceUpdateCase(t, &tc) })
+	}
+}
+
+// ---- Service template get ----
+
+// TestServiceTemplateGetHandler_SendsPathAndFences pins the wiring to the
+// per-template detail route and the fenced, structured-content-free output.
+func TestServiceTemplateGetHandler_SendsPathAndFences(t *testing.T) {
+	var gotMethod, gotPath string
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod, gotPath = r.Method, r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":9,"name":"tpl-ping","service_template_id":4,"host_templates":[2],"macros":[{"name":"WARN","value":"80","is_password":false}]}`))
+	}))
+	defer fake.Close()
+	client, err := centreon.NewClient(fake.URL, centreon.WithAPIToken("t"))
+	if err != nil {
+		t.Fatalf("new client: %v", err)
+	}
+	res, out, err := serviceTemplateGetHandler(client, testLogger(t))(t.Context(), &mcp.CallToolRequest{}, IDInput{ID: 9})
+	if err != nil || res.IsError {
+		t.Fatalf("unexpected failure: err=%v res=%s", err, textOf(t, res))
+	}
+	if out != nil {
+		t.Errorf("handler output = %#v, want nil so no unfenced StructuredContent is emitted", out)
+	}
+	if gotMethod != http.MethodGet || !strings.HasSuffix(gotPath, "/configuration/services/templates/9") {
+		t.Errorf("request = %s %s, want GET .../configuration/services/templates/9", gotMethod, gotPath)
+	}
+	var got centreon.ServiceTemplateDetail
+	unmarshalFenced(t, res, &got)
+	if len(got.Macros) != 1 || got.Macros[0].Name != "WARN" {
+		t.Errorf("macros = %+v, want the WARN macro", got.Macros)
+	}
+	if got.ServiceTemplateID == nil || *got.ServiceTemplateID != 4 || len(got.HostTemplates) != 1 {
+		t.Errorf("parents = %v / %v, want service template 4 and one host template", got.ServiceTemplateID, got.HostTemplates)
+	}
+}

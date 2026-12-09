@@ -25,7 +25,7 @@ func RegisterServiceConfigTools(s *Registrar, client *centreon.Client, logger *s
 
 	addTool(s, &mcp.Tool{
 		Name:        "centreon_service_get",
-		Description: "Fetch the full stored configuration of one service by its numeric id, including check, notification, and flapping settings plus custom macros (per the Centreon 25.10 API the macros also include those inherited from service templates and commands). Use this after finding the id with centreon_service_list or centreon_service_list_by_host; for live runtime status use centreon_monitoring_resource_service_get instead. The per-service detail endpoint exists on Centreon 25.10 and later only, so on an older Centreon the tool reports it as unsupported on this Centreon version. Read-only.",
+		Description: "Fetch the full stored configuration of one service by its numeric id, including check, notification, and flapping settings plus the custom macros defined directly on the service (macros inherited from service templates or commands are not included; centreon_service_template_get shows a template's own macros). Use this after finding the id with centreon_service_list or centreon_service_list_by_host; for live runtime status use centreon_monitoring_resource_service_get instead. The per-service detail endpoint exists on Centreon 25.10 and later only, so on an older Centreon the tool reports it as unsupported on this Centreon version. Read-only.",
 		Annotations: readOnlyTool("Get service"),
 	}, serviceGetHandler(client, logger))
 
@@ -37,7 +37,7 @@ func RegisterServiceConfigTools(s *Registrar, client *centreon.Client, logger *s
 
 	addTool(s, &mcp.Tool{
 		Name:        "centreon_service_update",
-		Description: "Modify selected fields of an existing service configuration identified by its id, such as name, check command, check intervals, active-check mode, or activation, leaving unspecified fields unchanged. Use this to adjust a service already created with centreon_service_create; to add a new one use that tool and to remove one use centreon_service_delete. This is a partial update saved to configuration only, taking effect after centreon_poller_apply pushes it to the pollers. Writes to Centreon.",
+		Description: "Modify selected fields of an existing service configuration identified by its id, such as name, comment, check command, check intervals, active-check mode, or activation, leaving unspecified fields unchanged, and add, change, or remove its custom macros with setMacros and removeMacros. Use this to adjust a service already created with centreon_service_create; to add a new one use that tool and to remove one use centreon_service_delete. This is a partial update saved to configuration only, taking effect after centreon_poller_apply pushes it to the pollers. Macro edits are merged into the macros defined directly on the service, so untouched macros and stored passwords are kept: setMacros matches names case-insensitively and needs a value only for a new macro or a new password, and removeMacros ignores a name that is not a direct macro (it may be inherited from a template). Centreon does not keep a direct macro whose value and password flag equal the inherited one, nor a non-password direct macro with an empty value that the check command defines, and removing a direct macro makes the inherited value, if any, effective. Macro edits first read the service and then write its full macro set, so a concurrent edit made between the read and the write can be overwritten, and they need the per-service detail route, which the other fields do not. Writes to Centreon.",
 		Annotations: updateTool("Update service"),
 	}, serviceUpdateHandler(client, logger))
 
@@ -109,9 +109,15 @@ func RegisterServiceConfigTools(s *Registrar, client *centreon.Client, logger *s
 
 	addTool(s, &mcp.Tool{
 		Name:        "centreon_service_template_list",
-		Description: "List stored service template configurations, the reusable presets that new services inherit their settings from, with optional name search and pagination. Use this to find a template id to pass to centreon_service_create; for actual services rather than their templates use centreon_service_list. Returns page 1 with 30 results by default (maximum 100 per page) and reflects saved configuration only. Read-only.",
+		Description: "List stored service template configurations, the reusable presets that new services inherit their settings from, with optional name search and pagination. Use this to find a template id to pass to centreon_service_create or to centreon_service_template_get, which returns one template's macros and parents; for actual services rather than their templates use centreon_service_list. Returns page 1 with 30 results by default (maximum 100 per page) and reflects saved configuration only. Read-only.",
 		Annotations: readOnlyTool("List service templates"),
 	}, serviceTemplateListHandler(client, logger))
+
+	addTool(s, &mcp.Tool{
+		Name:        "centreon_service_template_get",
+		Description: "Fetch the stored configuration of a single service template by its numeric id, including the custom macros defined on it (password values are null because Centreon never returns them), its parent service template in service_template_id, and the host templates it is attached to in host_templates. Use this to see what a template contributes to the services that inherit from it; to find template ids use centreon_service_template_list. Requires id and returns configuration only. On a Centreon without the per-template detail route the tool reports it as unsupported on this Centreon version. Read-only.",
+		Annotations: readOnlyTool("Get service template"),
+	}, serviceTemplateGetHandler(client, logger))
 }
 
 // CreateServiceInput is the input for the centreon_service_create tool.
@@ -136,6 +142,10 @@ type UpdateServiceInput struct {
 	RetryCheckInterval  *int    `json:"retryCheckInterval,omitempty"    jsonschema:"Retry check interval in seconds"`
 	ActiveCheckEnabled  *int    `json:"activeCheckEnabled,omitempty"    jsonschema:"Active check toggle (0=default, 1=enabled, 2=disabled)"`
 	IsActivated         *bool   `json:"isActivated,omitempty"           jsonschema:"Whether the service is activated"`
+	Comment             *string `json:"comment,omitempty"               jsonschema:"Service comment"`
+
+	SetMacros    []SetMacroInput `json:"setMacros,omitempty"    jsonschema:"Macros to add or change on the service. Names match case-insensitively. A value is needed only for a new macro or a new password; omit it to keep what is stored"`
+	RemoveMacros []string        `json:"removeMacros,omitempty" jsonschema:"Names of macros defined directly on the service to remove, matched case-insensitively. A name that is not a direct macro is ignored"`
 }
 
 // CreateServiceGroupInput is the input for the centreon_service_group_create tool.
@@ -244,28 +254,74 @@ func serviceCreateHandler(client *centreon.Client, logger *slog.Logger) func(ctx
 	}
 }
 
-func serviceUpdateHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in UpdateServiceInput) (*mcp.CallToolResult, any, error) {
+// serviceUpdateRouteMsg is the fixed reason when a macro edit cannot read the service.
+const serviceUpdateRouteMsg = "editing macros requires a Centreon version with GET /configuration/services/{id}; nothing was changed"
+
+// buildUpdateServiceRequest maps the scalar input fields to the client request. It
+// never sets Macros: that is the merge's decision.
+func buildUpdateServiceRequest(in *UpdateServiceInput) centreon.UpdateServiceRequest {
+	return centreon.UpdateServiceRequest{
+		Name:                in.Name,
+		Comment:             in.Comment,
+		CheckCommandID:      in.CheckCommandID,
+		MaxCheckAttempts:    in.MaxCheckAttempts,
+		NormalCheckInterval: in.NormalCheckInterval,
+		RetryCheckInterval:  in.RetryCheckInterval,
+		ActiveCheckEnabled:  in.ActiveCheckEnabled,
+		IsActivated:         in.IsActivated,
+	}
+}
+
+// serviceUpdateHandlerFn implements centreon_service_update with the same macro
+// flow as hostUpdateHandlerFn: read the direct macros, merge, send the full list
+// only when it changed, and write nothing when the read or the merge fails.
+// getDetail and update are injected for testing.
+func serviceUpdateHandlerFn(
+	getDetail func(context.Context, int) (*centreon.ServiceDetail, error),
+	update func(context.Context, int, *centreon.UpdateServiceRequest) error,
+	logger *slog.Logger,
+) func(ctx context.Context, req *mcp.CallToolRequest, in UpdateServiceInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in UpdateServiceInput) (*mcp.CallToolResult, any, error) {
 		ctx = centreon.WithToolName(ctx, "centreon_service_update")
-		logger.Info("centreon_service_update", "id", in.ID)
-		req := centreon.UpdateServiceRequest{
-			Name:                in.Name,
-			CheckCommandID:      in.CheckCommandID,
-			MaxCheckAttempts:    in.MaxCheckAttempts,
-			NormalCheckInterval: in.NormalCheckInterval,
-			RetryCheckInterval:  in.RetryCheckInterval,
-			ActiveCheckEnabled:  in.ActiveCheckEnabled,
-			IsActivated:         in.IsActivated,
+		logger.Info("centreon_service_update", "id", in.ID, "setMacros", len(in.SetMacros), "removeMacros", len(in.RemoveMacros))
+		req := buildUpdateServiceRequest(&in)
+		macroEdit := len(in.SetMacros) > 0 || len(in.RemoveMacros) > 0
+		var plan macroPlan
+		if macroEdit {
+			var err error
+			plan, err = planMacroEdit(ctx, func(ctx context.Context) ([]centreon.Macro, error) {
+				detail, derr := getDetail(ctx, in.ID)
+				if derr != nil {
+					return nil, derr
+				}
+				return toMacros(detail.Macros), nil
+			}, serviceUpdateRouteMsg, in.SetMacros, in.RemoveMacros)
+			if err != nil {
+				logger.Error("failed: centreon_service_update", "error", err.Error(), "id", in.ID)
+				res, anyVal := errorResult("failed to update service %d: %s", in.ID, err.Error())
+				return res, anyVal, nil
+			}
+			if plan.changed {
+				req.Macros = &plan.merged
+			}
 		}
-		if err := client.Services.Update(ctx, in.ID, &req); err != nil {
+		if macroEdit && !plan.changed && req == (centreon.UpdateServiceRequest{}) {
+			res, anyVal := successResult(logger, "centreon_service_update", "No changes for service %d%s", in.ID, macroEditNotes("service", in.SetMacros, in.RemoveMacros, plan))
+			return res, anyVal, nil
+		}
+		if err := update(ctx, in.ID, &req); err != nil {
 			reason := redact.Reason(err)
 			logger.Error("failed: centreon_service_update", "error", reason, "id", in.ID)
 			res, anyVal := errorResult("failed to update service %d: %s", in.ID, reason)
 			return res, anyVal, nil
 		}
-		res, anyVal := successResult(logger, "centreon_service_update", "Updated service %d", in.ID)
+		res, anyVal := successResult(logger, "centreon_service_update", "Updated service %d%s", in.ID, macroEditNotes("service", in.SetMacros, in.RemoveMacros, plan))
 		return res, anyVal, nil
 	}
+}
+
+func serviceUpdateHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in UpdateServiceInput) (*mcp.CallToolResult, any, error) {
+	return serviceUpdateHandlerFn(client.Services.Get, client.Services.Update, logger)
 }
 
 func serviceDeleteHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
@@ -450,4 +506,30 @@ func serviceTemplateListHandler(client *centreon.Client, logger *slog.Logger) fu
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in ListInput) (*mcp.CallToolResult, any, error) {
 		return commonListHandler(ctx, logger, "centreon_service_template_list", in, client.ServiceTemplates.List)
 	}
+}
+
+// serviceTemplateGetHandlerFn implements centreon_service_template_get. The
+// per-template detail route may be absent on an older Centreon, so errors use
+// versionSensitiveReason.
+func serviceTemplateGetHandlerFn(
+	getDetail func(context.Context, int) (*centreon.ServiceTemplateDetail, error),
+	logger *slog.Logger,
+) func(ctx context.Context, req *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
+	return func(ctx context.Context, _ *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
+		ctx = centreon.WithToolName(ctx, "centreon_service_template_get")
+		logger.Debug("centreon_service_template_get", "id", in.ID)
+		detail, err := getDetail(ctx, in.ID)
+		if err != nil {
+			reason := versionSensitiveReason(err)
+			logger.Error("failed: centreon_service_template_get", "error", reason, "id", in.ID)
+			res, anyVal := errorResult("failed to get service template %d: %s", in.ID, reason)
+			return res, anyVal, nil
+		}
+		res, anyVal := jsonResult(detail)
+		return res, anyVal, nil
+	}
+}
+
+func serviceTemplateGetHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
+	return serviceTemplateGetHandlerFn(client.ServiceTemplates.Get, logger)
 }
