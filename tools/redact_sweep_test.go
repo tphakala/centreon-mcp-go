@@ -70,7 +70,38 @@ func TestToolHandlers_ErrorNeverEchoesCredential(t *testing.T) {
 		{"host_get", func() (*mcp.CallToolResult, any, error) {
 			// The failing transport yields a *url.Error (not a 404), so the
 			// detail-error sink runs and no fallback is attempted.
-			return hostGetHandler(client, log)(ctx, req, IDInput{ID: 1})
+			return hostGetHandler(client, log)(ctx, req, HostGetInput{ID: 1})
+		}},
+		{"host_get_include_inherited", func() (*mcp.CallToolResult, any, error) {
+			// The detail GET fails first (not a 404), so this runs the
+			// detail-error sink with the flag set.
+			return hostGetHandler(client, log)(ctx, req, HostGetInput{ID: 1, IncludeInherited: true})
+		}},
+		{"host_template_get", func() (*mcp.CallToolResult, any, error) {
+			return hostTemplateGetHandler(client, log)(ctx, req, IDInput{ID: 1})
+		}},
+		{"service_template_get", func() (*mcp.CallToolResult, any, error) {
+			return serviceTemplateGetHandler(client, log)(ctx, req, IDInput{ID: 1})
+		}},
+		{"host_update_macros", func() (*mcp.CallToolResult, any, error) {
+			// SetMacros makes the handler read the host first; the failing
+			// transport yields a *url.Error, so versionSensitiveReason falls
+			// through to redact.Reason.
+			v := "x"
+			return hostUpdateHandler(client, log)(ctx, req, UpdateHostInput{ID: 1, SetMacros: []SetMacroInput{{Name: "A", Value: &v}}})
+		}},
+		{"host_update_scalar", func() (*mcp.CallToolResult, any, error) {
+			// No macro edit: the write sink itself runs.
+			name := "renamed"
+			return hostUpdateHandler(client, log)(ctx, req, UpdateHostInput{ID: 1, Name: &name})
+		}},
+		{"service_update_macros", func() (*mcp.CallToolResult, any, error) {
+			v := "x"
+			return serviceUpdateHandler(client, log)(ctx, req, UpdateServiceInput{ID: 1, SetMacros: []SetMacroInput{{Name: "A", Value: &v}}})
+		}},
+		{"service_update_scalar", func() (*mcp.CallToolResult, any, error) {
+			name := "renamed"
+			return serviceUpdateHandler(client, log)(ctx, req, UpdateServiceInput{ID: 1, Name: &name})
 		}},
 		{"monitoring_service_metrics", func() (*mcp.CallToolResult, any, error) {
 			return monitoringServiceMetricsHandler(client, log)(ctx, req, HostServiceInput{HostID: 1, ServiceID: 1})

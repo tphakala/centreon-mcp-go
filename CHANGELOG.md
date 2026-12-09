@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `centreon_host_template_get` and `centreon_service_template_get`: fetch one
+  template's stored configuration, including its custom macros (password values
+  are null) and its parent templates (`templates` for a host template,
+  `service_template_id` and `host_templates` for a service template). They need
+  the per-template detail route and report it as unsupported on a Centreon
+  without it. (#113)
+- `centreon_host_get` takes an optional `includeInherited` flag. When set, the
+  output gains `effective_macros`: the host's own macros plus those inherited
+  from its templates, each with `inherited` and `source`. The call costs one
+  extra request for the host plus one per template, and it returns an error
+  instead of falling back when the detail route is missing. `macros` keeps
+  listing only the direct macros. (#113)
+- `centreon_host_update` and `centreon_service_update` accept `comment`, plus
+  `setMacros` and `removeMacros` to edit custom macros without replacing the
+  whole set. The tools read the current direct macros, merge the edit, and send
+  the full list only when something changed, so untouched macros and stored
+  passwords survive. `removeMacros` ignores a name that is not a direct macro.
+  Macro edits need the per-host or per-service detail route. A concurrent macro
+  edit made between the read and the write can be overwritten, and Centreon does
+  not keep a direct macro that equals the inherited value; both are noted in the
+  tool descriptions. (#113)
+
+### Changed
+
+- Updated `centreon-go-client` to v2.3.0.
+
+### Fixed
+
+- `centreon_service_get` no longer says that its macros include those inherited
+  from service templates and commands: the detail route returns only the macros
+  defined directly on the service.
+- The create tools now always send macro `value` and `description`. The
+  Centreon request schemas list both as required, so a macro with an empty value
+  or description was rejected before.
+
 ## [2.0.1] - 2026-12-09
 
 ### Fixed
