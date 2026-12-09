@@ -10,14 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Token validation at startup (stdio and HTTP env-auth mode), per-session token
-  validation in gateway mode, the `doctor` credential check, and
-  `centreon_connection_test` now read `GET /users/acl/actions` instead of the
-  realtime host status counts. On a platform with thousands of hosts the status
-  aggregate could take longer than the 30 second HTTP client timeout, which held
-  a stdio server's MCP `initialize` handshake until the request failed and made
-  `doctor` time out.
-  The new probe needs only a valid credential and no API configuration or
-  realtime role. (#110)
+  validation in gateway mode, `doctor` when a token is configured, and
+  `centreon_connection_test` in every auth mode now read `GET /users/acl/actions`
+  instead of the realtime host status counts. On a platform with thousands of
+  hosts the status aggregate could take longer than the 30 second HTTP client
+  timeout, which held a stdio server's MCP `initialize` handshake until the
+  request failed and made `doctor` time out in token mode. The new probe needs
+  only a valid credential and no API configuration or realtime role. (#110)
 
 ## [2.0.0] - 2026-12-09
 
