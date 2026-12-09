@@ -8,7 +8,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	centreon "github.com/tphakala/centreon-go-client/v2"
-	"github.com/tphakala/centreon-mcp-go/internal/redact"
+	"github.com/tphakala/centreon-mcp-go/v2/internal/redact"
 	"golang.org/x/sync/errgroup"
 )
 

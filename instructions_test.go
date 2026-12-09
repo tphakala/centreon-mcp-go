@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tphakala/centreon-mcp-go/tools"
+	"github.com/tphakala/centreon-mcp-go/v2/tools"
 )
 
 // TestServerInstructions_MarksUntrustedDataAndCoversCategories pins the #80

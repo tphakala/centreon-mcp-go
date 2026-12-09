@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	centreon "github.com/tphakala/centreon-go-client/v2"
-	"github.com/tphakala/centreon-mcp-go/internal/redact"
+	"github.com/tphakala/centreon-mcp-go/v2/internal/redact"
 )
 
 // secret is the password marker planted throughout the fixtures. No Reason
