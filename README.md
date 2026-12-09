@@ -24,7 +24,7 @@ Exposes 91 tools covering real-time monitoring, host and service configuration, 
 ### go install
 
 ```bash
-go install github.com/tphakala/centreon-mcp-go@latest
+go install github.com/tphakala/centreon-mcp-go/v2@latest
 ```
 
 ### Build from source

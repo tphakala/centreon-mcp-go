@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-09
+
 ### Added
 
 - `CENTREON_PASSWORD_FILE` and `CENTREON_TOKEN_FILE` environment variables.
@@ -57,6 +59,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   version rather than degrading to a macro-free shape. (#88)
 
 ### Changed
+
+- Breaking: the Go module path is now `github.com/tphakala/centreon-mcp-go/v2`.
+  Install with `go install github.com/tphakala/centreon-mcp-go/v2@latest`; the
+  old path stays on v1.0.0.
+- Breaking: a cleartext `http://` Centreon host is rejected by default. Existing
+  `http://` deployments must set `CENTREON_ALLOW_HTTP=true` to opt back in. (#28)
+- Breaking: a host URL that names no hostname is rejected. The port-only forms
+  `http://:8080` (with `CENTREON_ALLOW_HTTP=true`) and `https://:8443` (with
+  `CENTREON_ALLOW_SELF_SIGNED=true`) previously worked because Go treats an empty
+  hostname as localhost. Write the hostname out, for example `localhost:8080`.
+  This also changes the outgoing `Host` header from `:8080` to `localhost:8080`,
+  so a name-based reverse proxy in front of Centreon may route differently
+  afterwards. (#57, #58)
+- When a Centreon host URL carries a legitimate `@` after the authority, the
+  read-only status and connection tools report the literal `(redacted host)`
+  instead of a host name, because the authority cannot be identified without
+  risking exposure of a credential. (#66)
+- A host URL whose credential boundary is only visible after percent-decoding is
+  now logged as `https://user:xxxxx`, or `https://xxxxx` when even the username
+  boundary is unreadable, instead of being logged verbatim. The host name is lost
+  in those cases because its position cannot be trusted. A URL carrying only one
+  half of a credential shape is still logged unchanged, so an encoded `@` in the
+  path of a portless host does not trigger it; note a port supplies the missing
+  `:`, so the same path behind `host:8443` is masked to `https://host:xxxxx`.
+  Configuration errors that quote a rejected host now name the parse failure
+  ("invalid port after host") instead of quoting the offending span, which is what
+  reprinted the credential; the masked host is still quoted alongside. (#68, #75)
 
 - Building now requires Go 1.27. The Docker builder image is `golang:1.27-alpine`,
   CI and release builds use the newest 1.27 patch release, and golangci-lint is
@@ -171,35 +200,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   caller pays no extra round-trip. The per-request registry rebuild for
   already-valid callers is tracked as a separate performance follow-up (#94). (#79)
 
-### Changed
-
-- Breaking: a cleartext `http://` Centreon host is rejected by default. Existing
-  `http://` deployments must set `CENTREON_ALLOW_HTTP=true` to opt back in. (#28)
-- Breaking: a host URL that names no hostname is rejected. The port-only forms
-  `http://:8080` (with `CENTREON_ALLOW_HTTP=true`) and `https://:8443` (with
-  `CENTREON_ALLOW_SELF_SIGNED=true`) previously worked because Go treats an empty
-  hostname as localhost. Write the hostname out, for example `localhost:8080`.
-  This also changes the outgoing `Host` header from `:8080` to `localhost:8080`,
-  so a name-based reverse proxy in front of Centreon may route differently
-  afterwards. (#57, #58)
-- When a Centreon host URL carries a legitimate `@` after the authority, the
-  read-only status and connection tools report the literal `(redacted host)`
-  instead of a host name, because the authority cannot be identified without
-  risking exposure of a credential. (#66)
-- A host URL whose credential boundary is only visible after percent-decoding is
-  now logged as `https://user:xxxxx`, or `https://xxxxx` when even the username
-  boundary is unreadable, instead of being logged verbatim. The host name is lost
-  in those cases because its position cannot be trusted. A URL carrying only one
-  half of a credential shape is still logged unchanged, so an encoded `@` in the
-  path of a portless host does not trigger it; note a port supplies the missing
-  `:`, so the same path behind `host:8443` is masked to `https://host:xxxxx`.
-  Configuration errors that quote a rejected host now name the parse failure
-  ("invalid port after host") instead of quoting the offending span, which is what
-  reprinted the credential; the masked host is still quoted alongside. (#68, #75)
-
 ## [1.0.0]
 
 - Initial tagged release.
 
-[Unreleased]: https://github.com/tphakala/centreon-mcp-go/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/tphakala/centreon-mcp-go/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/tphakala/centreon-mcp-go/compare/v1.0.0...v2.0.0
 [1.0.0]: https://github.com/tphakala/centreon-mcp-go/releases/tag/v1.0.0

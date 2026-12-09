@@ -1,4 +1,4 @@
-module github.com/tphakala/centreon-mcp-go
+module github.com/tphakala/centreon-mcp-go/v2
 
 go 1.27
 
