@@ -381,3 +381,21 @@ func TestServiceTemplateGetHandler_SendsPathAndFences(t *testing.T) {
 		t.Errorf("parents = %v / %v, want service template 4 and one host template", got.ServiceTemplateID, got.HostTemplates)
 	}
 }
+
+// TestServiceUpdateHandler_RemovingLastMacroSendsEmptyArray is the service twin of
+// the host test: the service handler builds its own request, so it needs its own
+// pin that removing the only direct macro sends "macros":[].
+func TestServiceUpdateHandler_RemovingLastMacroSendsEmptyArray(t *testing.T) {
+	client, w := newMacroWireClient(t, "/configuration/services/9",
+		`{"id":9,"name":"ping","macros":[{"name":"A","value":"a-stored-value","is_password":false,"description":"d"}]}`)
+	res, _, err := serviceUpdateHandler(client, testLogger(t))(t.Context(), &mcp.CallToolRequest{}, UpdateServiceInput{ID: 9, RemoveMacros: []string{"a"}})
+	if err != nil || res.IsError {
+		t.Fatalf("unexpected failure: err=%v res=%s", err, textOf(t, res))
+	}
+	if w.patchCalls != 1 {
+		t.Fatalf("PATCH calls = %d, want 1", w.patchCalls)
+	}
+	if got := string(w.patchBody["macros"]); got != "[]" {
+		t.Errorf("PATCH macros = %s, want []", got)
+	}
+}

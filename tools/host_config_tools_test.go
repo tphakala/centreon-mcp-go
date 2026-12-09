@@ -956,3 +956,20 @@ func TestHostTemplateGetHandlerFn_Errors(t *testing.T) {
 	assertNoCredential(t, textOf(t, res))
 	assertNoCredential(t, buf.String())
 }
+
+// TestHostUpdateHandler_RemovingLastMacroSendsEmptyArray pins that removing the
+// only direct macro sends "macros":[] and not null or an absent key.
+func TestHostUpdateHandler_RemovingLastMacroSendsEmptyArray(t *testing.T) {
+	client, w := newMacroWireClient(t, "/configuration/hosts/7",
+		`{"id":7,"name":"web01","macros":[{"id":1,"name":"A","value":"a-stored-value","is_password":false,"description":"d"}]}`)
+	res, _, err := hostUpdateHandler(client, testLogger(t))(t.Context(), &mcp.CallToolRequest{}, UpdateHostInput{ID: 7, RemoveMacros: []string{"a"}})
+	if err != nil || res.IsError {
+		t.Fatalf("unexpected failure: err=%v res=%s", err, textOf(t, res))
+	}
+	if w.patchCalls != 1 {
+		t.Fatalf("PATCH calls = %d, want 1", w.patchCalls)
+	}
+	if got := string(w.patchBody["macros"]); got != "[]" {
+		t.Errorf("PATCH macros = %s, want []", got)
+	}
+}
