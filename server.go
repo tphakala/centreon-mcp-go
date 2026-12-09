@@ -206,11 +206,9 @@ func newCentreonClient(host string, cfg *Config, logger *slog.Logger, httpClient
 // the same call the centreon_connection_test tool uses. That route sits behind
 // Centreon's authenticated API firewall but its handler checks no API role
 // (centreon/centreon tag release-onprem-20261101-25.10,
-// UserController::getActionsAuthorization at
-// src/Centreon/Application/Controller/UserController.php:41), so it accepts any
-// valid credential and returns the caller's own action flags without querying
-// monitoring data. Host status counts, the earlier probe, aggregate the realtime
-// tables and can outlast httpClientTimeout on a large platform (#110). It
+// src/Centreon/Application/Controller/UserController.php:41), so any valid
+// credential passes, and it reads no monitoring data, unlike the realtime status
+// aggregates, which can outlast httpClientTimeout on a large platform. It
 // returns the raw client error so each caller can classify it for its own sink:
 // redact.Reason for the startup error paths, the typed HTTPStatus check for
 // the doctor subcommand. Callers must not print the raw error (CWE-532).

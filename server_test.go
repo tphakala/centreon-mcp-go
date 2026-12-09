@@ -21,6 +21,10 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+// credentialProbeRoute is the fake-Centreon route checkCredentials and
+// centreon_connection_test read.
+const credentialProbeRoute = "GET /centreon/api/latest/users/acl/actions"
+
 func TestHostAllowed(t *testing.T) {
 	t.Parallel()
 
@@ -1545,10 +1549,6 @@ func TestRunStdio_TokenPreflightSuccessProceeds(t *testing.T) {
 	}
 }
 
-// credentialProbeRoute is the fake-Centreon route checkCredentials and
-// centreon_connection_test read.
-const credentialProbeRoute = "GET /centreon/api/latest/users/acl/actions"
-
 // TestCheckCredentials_UsesACLActions pins #110: credential validation reads
 // GET /users/acl/actions, which any authenticated user may call, and never the
 // realtime host status aggregate, which can outlast httpClientTimeout on a large
@@ -1574,7 +1574,10 @@ func TestCheckCredentials_UsesACLActions(t *testing.T) {
 	for _, tc := range []struct {
 		token   string
 		wantErr bool
-	}{{"good", false}, {"bad", true}} {
+	}{
+		{token: "good", wantErr: false},
+		{token: "bad", wantErr: true},
+	} {
 		t.Run(tc.token, func(t *testing.T) {
 			client, err := newCentreonClient(fake.URL, &Config{Token: tc.token, AllowHTTP: true}, nil, nil)
 			if err != nil {
