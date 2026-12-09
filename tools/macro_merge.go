@@ -63,7 +63,8 @@ func setMacroErr(name, msg string) error {
 // applySetMacro applies one set entry to a macro that already exists directly on
 // the resource. A stored password (KeepStoredPassword) is never overwritten unless
 // the caller supplies a new non-empty value, and it cannot become a plain macro
-// without one because the stored value cannot be read back.
+// without one because the stored value cannot be read back. A macro that ends up
+// a password with no stored secret to keep must carry a non-empty value.
 func applySetMacro(m *centreon.Macro, s SetMacroInput) error {
 	password := m.IsPassword
 	if s.IsPassword != nil {
@@ -80,6 +81,8 @@ func applySetMacro(m *centreon.Macro, s SetMacroInput) error {
 		m.Value, m.KeepStoredPassword = *s.Value, false
 	case m.KeepStoredPassword && !password:
 		return setMacroErr(s.Name, "the stored password cannot be converted to a plain macro without a new non-empty value")
+	case password && !m.KeepStoredPassword && m.Value == "":
+		return setMacroErr(s.Name, "a password macro needs a non-empty value")
 	}
 	m.IsPassword = password
 	if s.Description != nil {

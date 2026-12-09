@@ -97,6 +97,12 @@ func TestMergeMacros(t *testing.T) {
 			wantChanged: true,
 		},
 		{
+			name:    "plain macro with an empty value cannot become a password without a value",
+			current: []centreon.Macro{{Name: "A", Value: ""}},
+			set:     []SetMacroInput{{Name: "A", IsPassword: new(true)}},
+			wantErr: `setMacros: macro "A": a password macro needs a non-empty value`,
+		},
+		{
 			name:        "a new password macro with a value",
 			current:     nil,
 			set:         []SetMacroInput{{Name: "P", Value: new("s3"), IsPassword: new(true)}},
