@@ -56,18 +56,6 @@ func listBodyOf(items string) string {
 	return `{"result":[` + items + `],"meta":{"page":1,"limit":100,"total":1}}`
 }
 
-func resultText(t *testing.T, res *mcp.CallToolResult) string {
-	t.Helper()
-	if len(res.Content) != 1 {
-		t.Fatalf("want 1 content item, got %d", len(res.Content))
-	}
-	tc, ok := res.Content[0].(*mcp.TextContent)
-	if !ok {
-		t.Fatalf("content is %T, want *mcp.TextContent", res.Content[0])
-	}
-	return tc.Text
-}
-
 // callServicePolicy runs the service policy handler for host 2, service 7 and
 // returns the result with its text.
 func callServicePolicy(t *testing.T, client *centreon.Client) (res *mcp.CallToolResult, anyVal any, text string) {
@@ -76,7 +64,7 @@ func callServicePolicy(t *testing.T, client *centreon.Client) (res *mcp.CallTool
 	if err != nil {
 		t.Fatalf("handler returned a Go error: %v", err)
 	}
-	return res, anyVal, resultText(t, res)
+	return res, anyVal, textOf(t, res)
 }
 
 func checkContains(t *testing.T, text string, want, notWant []string) {
@@ -217,7 +205,7 @@ func TestNotificationPolicyHostGet_500AddsDefectHint(t *testing.T) {
 	if !res.IsError {
 		t.Fatal("want IsError")
 	}
-	text := resultText(t, res)
+	text := textOf(t, res)
 	checkContains(t, text, []string{"centreon API error (HTTP 500)", "Centreon defects", "not an outage"}, []string{"must be of type array"})
 	if got := listCalls.Load(); got != 0 {
 		t.Errorf("host policy made %d list requests, want 0", got)
