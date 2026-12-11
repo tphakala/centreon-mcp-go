@@ -44,7 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `centreon_notification_policy_service_get` reports when a service is
-  deactivated. Centreon answers HTTP 500 instead of a policy for a deactivated
+  deactivated. Centreon can answer HTTP 500 instead of a policy for a deactivated
   service; on that error the tool now checks the host's service list and, when
   the service is deactivated, says so instead of a bare HTTP 500. A 500 from
   either notification policy tool also notes that this endpoint has known
