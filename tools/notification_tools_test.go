@@ -206,6 +206,28 @@ func TestNotificationPolicyServiceGet_ActivationLookupStopsAtServiceCap(t *testi
 	checkContains(t, text, []string{"centreon API error (HTTP 500)", "not an outage"}, []string{"deactivated"})
 }
 
+func TestNotificationPolicyServiceGet_ActivationLookupFollowsPages(t *testing.T) {
+	client, listCalls, listQuery := newPolicyClient(t, policyFake{
+		policyStatus: http.StatusInternalServerError,
+		policyBody:   phpTypeErrorBody,
+		listStatus:   http.StatusOK,
+		listBodyFn:   pagedListBody(2),
+	})
+
+	res, _, text := callServicePolicy(t, client)
+	if !res.IsError {
+		t.Fatal("want IsError")
+	}
+	checkContains(t, text, []string{"the service is deactivated"}, nil)
+	if got := listCalls.Load(); got != 2 {
+		t.Errorf("list requests = %d, want 2", got)
+	}
+	q, _ := listQuery.Load().(url.Values)
+	if got := q.Get("limit"); got != "100" {
+		t.Errorf("list limit = %q, want 100", got)
+	}
+}
+
 func TestNotificationPolicyServiceGet_NoFollowUpUnless500(t *testing.T) {
 	tests := []struct {
 		name         string
@@ -215,6 +237,7 @@ func TestNotificationPolicyServiceGet_NoFollowUpUnless500(t *testing.T) {
 	}{
 		{"success", http.StatusOK, `{"is_notification_enabled":true,"contacts":[],"contact_groups":[]}`, false},
 		{"404", http.StatusNotFound, `{"code":404,"message":"Service not found"}`, true},
+		{"403", http.StatusForbidden, `{"code":403,"message":"Forbidden"}`, true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
