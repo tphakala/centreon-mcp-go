@@ -235,10 +235,10 @@ func runSecretFileTest(t *testing.T, tt *secretFileCase) {
 	if err != nil {
 		t.Fatalf("expected no error, got: %v", err)
 	}
-	if tt.wantPassword != "" && cfg.Password != tt.wantPassword {
+	if cfg.Password != tt.wantPassword {
 		t.Errorf("expected Password %q, got %q", tt.wantPassword, cfg.Password)
 	}
-	if tt.wantToken != "" && cfg.Token != tt.wantToken {
+	if cfg.Token != tt.wantToken {
 		t.Errorf("expected Token %q, got %q", tt.wantToken, cfg.Token)
 	}
 }

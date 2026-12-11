@@ -240,6 +240,31 @@ func warnIfAllowlistIneffective(cfg *Config, logger *slog.Logger) {
 		"transport", cfg.Transport, "authMode", cfg.AuthMode)
 }
 
+// authenticatedBootClient builds the client for cfg.Host and checks its
+// credential before the server starts. Password mode logs in. Token mode performs
+// no login, so an invalid or expired token would otherwise surface only on the
+// first tool call; checkCredentials validates it here so startup fails fast
+// (issue #82). Errors carry only redact.Reason classifications, never the raw
+// client error. In password mode the caller owns logging the session out.
+func authenticatedBootClient(ctx context.Context, cfg *Config, logger *slog.Logger, httpClient *http.Client) (*centreon.Client, error) {
+	client, err := newCentreonClient(cfg.Host, cfg, logger, httpClient)
+	if err != nil {
+		return nil, fmt.Errorf("creating centreon client for host %s: %s", safeHost(cfg.Host), redact.Reason(err))
+	}
+	if cfg.Token == "" {
+		if err := client.Login(ctx); err != nil {
+			return nil, fmt.Errorf("centreon login failed (host %s): %s", safeHost(cfg.Host), redact.Reason(err))
+		}
+		logger.Info("centreon client authenticated", "host", safeHost(cfg.Host))
+		return client, nil
+	}
+	if err := checkCredentials(ctx, client); err != nil {
+		return nil, fmt.Errorf("centreon token validation failed (host %s): %s", safeHost(cfg.Host), redact.Reason(err))
+	}
+	logger.Info("centreon token validated", "host", safeHost(cfg.Host))
+	return client, nil
+}
+
 // run starts the server with the configured transport.
 func run(ctx context.Context, cfg *Config, logger *slog.Logger) error {
 	logger.Info("centreon-mcp-go starting", "version", version, "transport", cfg.Transport)
@@ -269,25 +294,12 @@ func run(ctx context.Context, cfg *Config, logger *slog.Logger) error {
 // keeps the stdio display sink testable end to end without mutating the process's
 // os.Stdin/os.Stdout.
 func runStdio(ctx context.Context, cfg *Config, logger *slog.Logger, httpClient *http.Client, transport mcp.Transport) error {
-	client, err := newCentreonClient(cfg.Host, cfg, logger, httpClient)
+	client, err := authenticatedBootClient(ctx, cfg, logger, httpClient)
 	if err != nil {
-		return fmt.Errorf("creating centreon client for host %s: %s", safeHost(cfg.Host), redact.Reason(err))
+		return err
 	}
-
 	if cfg.Token == "" {
-		if err := client.Login(ctx); err != nil {
-			return fmt.Errorf("centreon login failed (host %s): %s", safeHost(cfg.Host), redact.Reason(err))
-		}
 		defer logoutClientBounded(ctx, client, logger)
-		logger.Info("centreon client authenticated", "host", safeHost(cfg.Host))
-	} else {
-		// Token mode performs no login, so an invalid or expired token would
-		// otherwise surface only on the first tool call. Validate at boot and
-		// fail fast (issue #82) via checkCredentials.
-		if err := checkCredentials(ctx, client); err != nil {
-			return fmt.Errorf("centreon token validation failed (host %s): %s", safeHost(cfg.Host), redact.Reason(err))
-		}
-		logger.Info("centreon token validated", "host", safeHost(cfg.Host))
 	}
 
 	s := buildServer(client, logger, displayHost(cfg.Host), cfg.ReadOnly)
@@ -328,23 +340,9 @@ func runHTTP(ctx context.Context, cfg *Config, logger *slog.Logger, httpClient *
 	var envDisplayHost string
 
 	if cfg.AuthMode == authModeEnv {
-		client, err := newCentreonClient(cfg.Host, cfg, logger, httpClient)
+		client, err := authenticatedBootClient(ctx, cfg, logger, httpClient)
 		if err != nil {
-			return fmt.Errorf("creating centreon client for host %s: %s", safeHost(cfg.Host), redact.Reason(err))
-		}
-		if cfg.Token == "" {
-			if err := client.Login(ctx); err != nil {
-				return fmt.Errorf("centreon login failed (host %s): %s", safeHost(cfg.Host), redact.Reason(err))
-			}
-			logger.Info("centreon client authenticated", "host", safeHost(cfg.Host))
-		} else {
-			// Token mode performs no login, so an invalid or expired token would
-			// otherwise surface only on the first tool call. Validate at boot and
-			// fail fast (issue #82) via checkCredentials.
-			if err := checkCredentials(ctx, client); err != nil {
-				return fmt.Errorf("centreon token validation failed (host %s): %s", safeHost(cfg.Host), redact.Reason(err))
-			}
-			logger.Info("centreon token validated", "host", safeHost(cfg.Host))
+			return err
 		}
 		sharedClient = client
 		envDisplayHost = displayHost(cfg.Host)
