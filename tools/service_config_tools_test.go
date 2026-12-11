@@ -313,6 +313,25 @@ func TestServiceGetHandlerFn_IncludeInherited_ResolveError(t *testing.T) {
 	assertNoCredential(t, buf.String())
 }
 
+// TestServiceGetHandlerFn_IncludeInherited_ResolveRouteNotFoundHint pins that a
+// resolve failure is classified with versionSensitiveReason: a routing 404 (a
+// template detail route absent on an older Centreon) renders the precise "API
+// route not present" wording. Swapping versionSensitiveReason for redact.Reason
+// in serviceGetWithInherited turns this red.
+func TestServiceGetHandlerFn_IncludeInherited_ResolveRouteNotFoundHint(t *testing.T) {
+	resolve := func(_ context.Context, _ int) ([]centreon.EffectiveMacro, error) {
+		return nil, &centreon.APIError{HTTPStatus: http.StatusNotFound, Message: `No route found for "GET /centreon/api/latest/configuration/services/templates/12"`}
+	}
+	detail := &centreon.ServiceDetail{ID: 8, Name: "ping"}
+	res, _, err := serviceGetHandlerFn(serviceDetailFake(detail), resolve, testLogger(t))(t.Context(), &mcp.CallToolRequest{}, serviceIncludeInherited)
+	if err != nil || !res.IsError {
+		t.Fatalf("want an error result, got err=%v res=%s", err, textOf(t, res))
+	}
+	if !strings.Contains(textOf(t, res), "API route not present") {
+		t.Errorf("want the precise routing hint, got: %s", textOf(t, res))
+	}
+}
+
 // TestServiceGetHandlerFn_IncludeInherited_DetailErrorSkipsResolve pins that a
 // failing detail GET with the flag set returns the same error as without it and
 // never calls resolve.
@@ -332,14 +351,13 @@ func TestServiceGetHandlerFn_IncludeInherited_DetailErrorSkipsResolve(t *testing
 	}
 }
 
-// TestServiceGetHandler_IncludeInherited_SendsPath pins that serviceGetHandler
-// wires client.Services.ResolveMacros: with the flag set the handler reads the
-// service and its template over the real client and returns both macro sets.
-// Wiring a different resolver (or none) turns this red.
-func TestServiceGetHandler_IncludeInherited_SendsPath(t *testing.T) {
-	var paths []string
+// newServiceInheritedClient returns a client against a fake Centreon that serves
+// service 8 (parent template 12) and template 12, and the paths it was asked for.
+func newServiceInheritedClient(t *testing.T) (client *centreon.Client, paths *[]string) {
+	t.Helper()
+	paths = new([]string)
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		paths = append(paths, r.URL.Path)
+		*paths = append(*paths, r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/configuration/services/templates/12"):
@@ -350,12 +368,20 @@ func TestServiceGetHandler_IncludeInherited_SendsPath(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	}))
-	defer fake.Close()
-
+	t.Cleanup(fake.Close)
 	client, err := centreon.NewClient(fake.URL, centreon.WithAPIToken("t"))
 	if err != nil {
 		t.Fatalf("new client: %v", err)
 	}
+	return client, paths
+}
+
+// TestServiceGetHandler_IncludeInherited_SendsPath pins that serviceGetHandler
+// wires client.Services.ResolveMacros: with the flag set the handler reads the
+// service and its template over the real client and returns both macro sets.
+// Wiring a different resolver (or none) turns this red.
+func TestServiceGetHandler_IncludeInherited_SendsPath(t *testing.T) {
+	client, paths := newServiceInheritedClient(t)
 	res, _, err := serviceGetHandler(client, testLogger(t))(t.Context(), &mcp.CallToolRequest{}, serviceIncludeInherited)
 	if err != nil || res.IsError {
 		t.Fatalf("unexpected failure: err=%v res=%s", err, textOf(t, res))
@@ -365,8 +391,34 @@ func TestServiceGetHandler_IncludeInherited_SendsPath(t *testing.T) {
 	if len(got.EffectiveMacros) != 1 || got.EffectiveMacros[0].Name != "COMMUNITY" || !got.EffectiveMacros[0].Inherited {
 		t.Errorf("effective_macros = %+v, want the inherited COMMUNITY macro", got.EffectiveMacros)
 	}
-	if len(paths) < 2 {
-		t.Errorf("paths = %v, want the service and its template to be read", paths)
+	if len(*paths) < 2 {
+		t.Errorf("paths = %v, want the service and its template to be read", *paths)
+	}
+}
+
+// TestServiceGet_SessionAcceptsIncludeInherited calls centreon_service_get over a
+// real MCP session, so the generated input schema and its JSON names decide
+// whether includeInherited reaches the handler. Renaming or dropping the
+// includeInherited JSON tag leaves the flag unset and the output without
+// effective_macros, which turns this red.
+func TestServiceGet_SessionAcceptsIncludeInherited(t *testing.T) {
+	client, _ := newServiceInheritedClient(t)
+	ctx := t.Context()
+	cs := registerAllSession(t, ctx, client, false)
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "centreon_service_get", Arguments: map[string]any{
+		"id":               8,
+		"includeInherited": true,
+	}})
+	if err != nil {
+		t.Fatalf("CallTool returned a protocol error: %v", err)
+	}
+	if res.IsError {
+		t.Fatalf("unexpected tool error: %s", textOf(t, res))
+	}
+	var got serviceWithEffective
+	unmarshalFenced(t, res, &got)
+	if len(got.EffectiveMacros) != 1 || got.EffectiveMacros[0].Name != "COMMUNITY" {
+		t.Errorf("effective_macros = %+v, want the inherited COMMUNITY macro", got.EffectiveMacros)
 	}
 }
 
