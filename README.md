@@ -68,7 +68,7 @@ All configuration is via environment variables.
 | `MCP_TRANSPORT`             | No       | `stdio`     | Transport mode: `stdio` or `http`                            |
 | `MCP_HTTP_PORT`             | No       | `8080`      | HTTP listen port (HTTP transport only)                       |
 | `MCP_HTTP_HOST`             | No       | `0.0.0.0`   | HTTP listen address (HTTP transport only)                    |
-| `MCP_SESSION_TIMEOUT`       | No       | `30m`       | Close an MCP session after this long without a request from its client, as a Go duration (`45m`, `2h`); `0` keeps idle sessions open. HTTP transport only. See [HTTP Transport Mode](#http-transport-mode). |
+| `MCP_SESSION_TIMEOUT`       | No       | `30m`       | Close an MCP session after this long without a POST request from its client, as a Go duration (`45m`, `2h`); `0` keeps idle sessions open. HTTP transport only. See [HTTP Transport Mode](#http-transport-mode). |
 | `MCP_READ_ONLY`             | No       | `false`     | Register the mutating tools but refuse them: any tool that writes to Centreon returns a read-only error and performs no action. Read tools are unaffected. |
 | `AUTH_MODE`                 | No       | `env`       | Authentication mode: `env` or `gateway`                      |
 | `CENTREON_ALLOWED_HOSTS`    | No       | (none)      | Gateway mode only: comma-separated allowlist of accepted `X-Centreon-Host` values. Unset or empty means any host is accepted. |
