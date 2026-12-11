@@ -186,7 +186,7 @@ type UpdateHostInput struct {
 // HostGetInput is the input for the centreon_host_get tool.
 type HostGetInput struct {
 	ID               int  `json:"id"                         jsonschema:"Host ID"`
-	IncludeInherited bool `json:"includeInherited,omitempty" jsonschema:"Also return effective_macros: the host's own macros plus those inherited from its templates. Costs one extra request per template"`
+	IncludeInherited bool `json:"includeInherited,omitempty" jsonschema:"Also return effective_macros: the host's own macros plus those inherited from its templates. Costs one extra request for the host plus one per template"`
 }
 
 // CreateHostGroupInput is the input for the centreon_host_group_create tool.

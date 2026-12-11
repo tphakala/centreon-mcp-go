@@ -115,7 +115,12 @@ func TestToolHandlers_ErrorNeverEchoesCredential(t *testing.T) {
 		{"service_get", func() (*mcp.CallToolResult, any, error) {
 			// The failing transport yields a *url.Error (not an *APIError), so
 			// versionSensitiveReason falls through to redact.Reason.
-			return serviceGetHandler(client, log)(ctx, req, IDInput{ID: 1})
+			return serviceGetHandler(client, log)(ctx, req, ServiceGetInput{ID: 1})
+		}},
+		{"service_get_include_inherited", func() (*mcp.CallToolResult, any, error) {
+			// The detail GET fails first, so this runs the detail-error sink
+			// with the flag set.
+			return serviceGetHandler(client, log)(ctx, req, ServiceGetInput{ID: 1, IncludeInherited: true})
 		}},
 		{"user_update", func() (*mcp.CallToolResult, any, error) {
 			// The *url.Error is not a routing 404, so the IsRouteNotFound branch

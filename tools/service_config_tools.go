@@ -25,7 +25,7 @@ func RegisterServiceConfigTools(s *Registrar, client *centreon.Client, logger *s
 
 	addTool(s, &mcp.Tool{
 		Name:        "centreon_service_get",
-		Description: "Fetch the full stored configuration of one service by its numeric id, including check, notification, and flapping settings plus the custom macros defined directly on the service (macros inherited from service templates or commands are not included; centreon_service_template_get shows a template's own macros). Use this after finding the id with centreon_service_list or centreon_service_list_by_host; for live runtime status use centreon_monitoring_resource_service_get instead. The per-service detail endpoint exists on Centreon 25.10 and later only, so on an older Centreon the tool reports it as unsupported on this Centreon version. Read-only.",
+		Description: "Fetch the full stored configuration of one service by its numeric id, including check, notification, and flapping settings plus the custom macros defined directly on the service (macros inherited from service templates are not included unless includeInherited is set, and command macros never are; centreon_service_template_get shows a template's own macros). Set includeInherited to true to add effective_macros, the $_SERVICE*$ macros that apply to the service: each entry has name, value, is_password, description, inherited, and source (the service itself, or the service template that owns the winning definition). Password values are always null, a macro hidden by an earlier one of the same name is omitted, host macros ($_HOST*$, get them with centreon_host_get includeInherited on the service's host_id) and check command macros are not included, and the call costs one extra request for the service plus one per template. It fails when the macros cannot be resolved, for example when a template route is missing or the template chain is too deep; retry without includeInherited then. Use this after finding the id with centreon_service_list or centreon_service_list_by_host; for live runtime status use centreon_monitoring_resource_service_get instead. The per-service detail endpoint exists on Centreon 25.10 and later only, so on an older Centreon the tool reports it as unsupported on this Centreon version. Read-only.",
 		Annotations: readOnlyTool("Get service"),
 	}, serviceGetHandler(client, logger))
 
@@ -132,6 +132,12 @@ type CreateServiceInput struct {
 	Macros            []MacroInput `json:"macros,omitempty"             jsonschema:"Custom macros"`
 }
 
+// ServiceGetInput is the input for the centreon_service_get tool.
+type ServiceGetInput struct {
+	ID               int  `json:"id"                         jsonschema:"Service ID"`
+	IncludeInherited bool `json:"includeInherited,omitempty" jsonschema:"Also return effective_macros: the service's own macros plus those inherited along its service template chain, $_SERVICE*$ macros only. Costs one extra request for the service plus one per template"`
+}
+
 // UpdateServiceInput is the input for the centreon_service_update tool.
 type UpdateServiceInput struct {
 	ID                  int     `json:"id"                              jsonschema:"Service ID"`
@@ -199,14 +205,19 @@ func serviceListByHostHandler(client *centreon.Client, logger *slog.Logger) func
 // call returns a routing 404 that versionSensitiveReason renders with the precise
 // "API route not present" hint; a resource 404 (the service is genuinely missing)
 // or a proxy that strips the route body falls back to the ambiguous wording.
-// getDetail is injected for testing.
+//
+// With includeInherited the handler adds effective_macros through resolve, after
+// the detail GET succeeded. A resolve failure is an error with a hint, because
+// dropping the flag would hand the caller a result that looks complete.
+// getDetail and resolve are injected for testing.
 func serviceGetHandlerFn(
 	getDetail func(context.Context, int) (*centreon.ServiceDetail, error),
+	resolve func(context.Context, int) ([]centreon.EffectiveMacro, error),
 	logger *slog.Logger,
-) func(ctx context.Context, req *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
-	return func(ctx context.Context, _ *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
+) func(ctx context.Context, req *mcp.CallToolRequest, in ServiceGetInput) (*mcp.CallToolResult, any, error) {
+	return func(ctx context.Context, _ *mcp.CallToolRequest, in ServiceGetInput) (*mcp.CallToolResult, any, error) {
 		ctx = centreon.WithToolName(ctx, "centreon_service_get")
-		logger.Debug("centreon_service_get", "id", in.ID)
+		logger.Debug("centreon_service_get", "id", in.ID, "includeInherited", in.IncludeInherited)
 		detail, err := getDetail(ctx, in.ID)
 		if err != nil {
 			reason := versionSensitiveReason(err)
@@ -214,13 +225,49 @@ func serviceGetHandlerFn(
 			res, anyVal := errorResult("failed to get service %d: %s", in.ID, reason)
 			return res, anyVal, nil
 		}
+		if in.IncludeInherited {
+			return serviceGetWithInherited(ctx, logger, resolve, in.ID, detail)
+		}
 		res, anyVal := jsonResult(detail)
 		return res, anyVal, nil
 	}
 }
 
-func serviceGetHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
-	return serviceGetHandlerFn(client.Services.Get, logger)
+// serviceDetailWithEffective is the centreon_service_get output with
+// includeInherited: the unchanged ServiceDetail keys (the embedded pointer
+// flattens) plus effective_macros.
+type serviceDetailWithEffective struct {
+	*centreon.ServiceDetail
+	EffectiveMacros []centreon.EffectiveMacro `json:"effective_macros"`
+}
+
+// serviceGetWithInherited resolves the effective macros for a service whose
+// detail was read, and returns the detail with effective_macros added. A resolve
+// failure is an error, classified with versionSensitiveReason because the
+// service template detail route can be absent on an older Centreon.
+func serviceGetWithInherited(
+	ctx context.Context,
+	logger *slog.Logger,
+	resolve func(context.Context, int) ([]centreon.EffectiveMacro, error),
+	id int,
+	detail *centreon.ServiceDetail,
+) (*mcp.CallToolResult, any, error) {
+	eff, err := resolve(ctx, id)
+	if err != nil {
+		reason := versionSensitiveReason(err)
+		logger.Error("failed: centreon_service_get", "error", reason, "id", id)
+		res, anyVal := errorResult("failed to resolve inherited macros for service %d: %s; retry without includeInherited", id, reason)
+		return res, anyVal, nil
+	}
+	if eff == nil {
+		eff = []centreon.EffectiveMacro{}
+	}
+	res, anyVal := jsonResult(serviceDetailWithEffective{ServiceDetail: detail, EffectiveMacros: eff})
+	return res, anyVal, nil
+}
+
+func serviceGetHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in ServiceGetInput) (*mcp.CallToolResult, any, error) {
+	return serviceGetHandlerFn(client.Services.Get, client.Services.ResolveMacros, logger)
 }
 
 func serviceCreateHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in CreateServiceInput) (*mcp.CallToolResult, any, error) {
