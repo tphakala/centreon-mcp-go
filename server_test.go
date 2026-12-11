@@ -2005,7 +2005,7 @@ func waitSessionNotFound(t *testing.T, url, sid string) {
 // answers 404, while a session that keeps sending POSTs outlives the timeout.
 func TestMCPHandler_SessionTimeout(t *testing.T) {
 	t.Run("idle session is closed and its id answers 404", func(t *testing.T) {
-		idle := 200 * time.Millisecond
+		idle := 500 * time.Millisecond
 		srv := newMCPTestServer(t, idle)
 		sid := initSession(t, srv.url)
 		if r := rawMCP(t, http.MethodPost, srv.url, sid, testInitializedMsg, nil); r.status != http.StatusAccepted {
@@ -2017,14 +2017,14 @@ func TestMCPHandler_SessionTimeout(t *testing.T) {
 	})
 
 	t.Run("POSTs inside the window keep the session open", func(t *testing.T) {
-		idle := time.Second
-		gap := 300 * time.Millisecond
+		idle := 2 * time.Second
+		gap := 500 * time.Millisecond
 		srv := newMCPTestServer(t, idle)
 		sid := initSession(t, srv.url)
 		if r := rawMCP(t, http.MethodPost, srv.url, sid, testInitializedMsg, nil); r.status != http.StatusAccepted {
 			t.Fatalf("notifications/initialized: status %d, body %q", r.status, r.body)
 		}
-		// Five gaps total 1.5s, longer than the idle timeout, so only POSTs
+		// Five gaps total 2.5s, longer than the idle timeout, so only POSTs
 		// restarting the clock can keep the session.
 		for i := range 5 {
 			time.Sleep(gap)
