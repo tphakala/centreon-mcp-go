@@ -26,8 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   those inherited along its service template chain, each with `inherited` and
   `source`. Host macros and check command macros are not included. The call
   costs one extra request for the service plus one per template, and it returns
-  an error when a template route is missing. `macros` keeps listing only the
-  direct macros.
+  an error when the macros cannot be resolved, for example when a template
+  route is missing. `macros` keeps listing only the direct macros.
 - `centreon_host_update` and `centreon_service_update` accept `comment`, plus
   `setMacros` and `removeMacros` to edit custom macros without replacing the
   whole set. The tools read the current direct macros, merge the edit, and send
