@@ -70,6 +70,13 @@ const (
 	// stdlib's own 10-redirect cap, so the policy must re-impose one.
 	maxRedirects = 10
 
+	// mcpMethodHeader is the request header in which MCP clients name the JSON-RPC
+	// method from protocol 2026-07-28 on, and methodServerDiscover is the
+	// discovery method. go-sdk v1.9.0 exports neither (mcp/streamable_headers.go:28,
+	// mcp/protocol.go:2415).
+	mcpMethodHeader      = "Mcp-Method"
+	methodServerDiscover = "server/discover"
+
 	authModeEnv     = "env"
 	authModeGateway = "gateway"
 	transportStdio  = "stdio"
@@ -444,8 +451,9 @@ func gracefulShutdown(serveCtx context.Context, httpServer *http.Server, sharedC
 
 // newMCPHandler serves the MCP streamable-HTTP endpoint, capping request bodies
 // at maxRequestBodyBytes. go-sdk v1.9.0 calls build once for each POST without
-// Mcp-Session-Id that passes its request checks, to create that session
-// (mcp/streamable.go:686); a nil result answers 400 and creates none (:687-693).
+// Mcp-Session-Id that passes its request checks, except discover (below), to
+// create that session (mcp/streamable.go:686); a nil result answers 400 and
+// creates none (:687-693).
 // Requests that carry a session ID never call build. That holds only while the
 // handler stays stateful: a Stateless handler calls build for every POST that
 // passes those checks, with or without a session ID (mcp/streamable.go:437).
@@ -455,8 +463,26 @@ func gracefulShutdown(serveCtx context.Context, httpServer *http.Server, sharedC
 // the last one finishes (mcp/streamable.go:98-134, :756-761). A GET stream does
 // not count as activity (:608-630). Zero disables expiry (:183-189). Closing a
 // session does not log out of Centreon or touch the gateway token cache.
+//
+// A session-less POST whose Mcp-Method header is server/discover is answered 400
+// without calling build, so it costs no credential check and no registry build.
+// While the handler is stateful it serves only protocol versions before
+// 2026-07-28 (mcp/streamable.go:916-924), so discover could only report those,
+// and the go-sdk client falls back to initialize when discover fails
+// (mcp/client.go:374-379, mcp/streamable.go:2588-2596). The header can only cause
+// a refusal: a session-less POST that carries it is refused whatever its body
+// says, and a discover without it is handled like any other session-creating
+// POST. If a later SDK serves 2026-07-28 on a stateful transport, revisit this
+// decline.
 func newMCPHandler(build func(*http.Request) *mcp.Server, logger *slog.Logger, sessionTimeout time.Duration) http.Handler {
-	return mcp.NewStreamableHTTPHandler(build, &mcp.StreamableHTTPOptions{
+	getServer := func(r *http.Request) *mcp.Server {
+		if r.Header.Get(mcpMethodHeader) == methodServerDiscover {
+			logger.Debug("mcp: declined server/discover; the client continues with initialize")
+			return nil
+		}
+		return build(r)
+	}
+	return mcp.NewStreamableHTTPHandler(getServer, &mcp.StreamableHTTPOptions{
 		Logger:              logger,
 		MaxRequestBodyBytes: maxRequestBodyBytes,
 		SessionTimeout:      sessionTimeout,

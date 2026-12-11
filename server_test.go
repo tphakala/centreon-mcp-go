@@ -1942,9 +1942,47 @@ func scenarioUnknownSessionID(t *testing.T, url string, _ *mcp.Server) {
 	}
 }
 
+// scenarioSDKClientConnect connects the real go-sdk client, which sends
+// server/discover before initialize, and lists the complete tool set.
+func scenarioSDKClientConnect(t *testing.T, url string, ref *mcp.Server) {
+	t.Helper()
+	var discover atomic.Int32
+	httpClient := &http.Client{Transport: headerRoundTripper{discover: &discover}}
+	c := mcp.NewClient(&mcp.Implementation{Name: "connect-test", Version: "0"}, nil)
+	cs, err := c.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: url, HTTPClient: httpClient, DisableStandaloneSSE: true}, nil)
+	if err != nil {
+		t.Fatalf("client connect: %v", err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	requireDiscoverSent(t, &discover)
+	tl, err := cs.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatalf("list tools: %v", err)
+	}
+	if got, want := len(tl.Tools), inMemoryToolCount(t, ref); got != want {
+		t.Errorf("tools = %d, want %d", got, want)
+	}
+}
+
+// scenarioForgedDiscoverHeader sends an initialize body that claims to be
+// server/discover in its Mcp-Method header and no Mcp-Protocol-Version, the case
+// where the SDK skips its header and body consistency check. The request must be
+// refused without a session, so the header can only decline, never admit.
+func scenarioForgedDiscoverHeader(t *testing.T, url string, _ *mcp.Server) {
+	t.Helper()
+	r := rawMCP(t, http.MethodPost, url, "", testInitializeBody, map[string]string{mcpMethodHeader: methodServerDiscover})
+	if r.status != http.StatusBadRequest {
+		t.Errorf("status = %d, want 400 (body %q)", r.status, r.body)
+	}
+	if sid := r.header.Get("Mcp-Session-Id"); sid != "" {
+		t.Errorf("response carries session id %q, want none", sid)
+	}
+}
+
 // TestMCPHandler_BuildsServerOncePerSession pins that the tool registry is built
-// once per MCP session, not once per HTTP request. An SDK update that asks for the
-// server on other requests too, as go-sdk v1.8.0 did, fails this test.
+// once per MCP session, not once per HTTP request, and not for the server/discover
+// POST the go-sdk client sends first. An SDK update that asks for the server on
+// other requests too, as go-sdk v1.8.0 did, fails this test.
 func TestMCPHandler_BuildsServerOncePerSession(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -1956,6 +1994,8 @@ func TestMCPHandler_BuildsServerOncePerSession(t *testing.T) {
 		{"two sessions interleaved build twice", scenarioTwoSessionsInterleaved, 2},
 		{"GET and DELETE on a session add no build", scenarioGetDeleteOnSession, 1},
 		{"unknown session id builds nothing", scenarioUnknownSessionID, 0},
+		{"go-sdk client connect builds once", scenarioSDKClientConnect, 1},
+		{"initialize claiming Mcp-Method server/discover builds nothing", scenarioForgedDiscoverHeader, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -2067,11 +2107,12 @@ func startGatewayRunHTTP(t *testing.T, logger *slog.Logger) string {
 	return base
 }
 
-// TestRunHTTP_GatewayFailedLoginHitsCentreonOnce pins that a gateway request whose
-// credentials Centreon rejects costs exactly one upstream attempt, so a wrong
-// password counts once toward an account lockout. It fails if an SDK update asks
-// for the server more than once per session-creating request, as go-sdk v1.8.0 did.
-func TestRunHTTP_GatewayFailedLoginHitsCentreonOnce(t *testing.T) {
+// TestRunHTTP_GatewayFailedConnectHitsCentreonOnce pins that a go-sdk client
+// connect whose credentials Centreon rejects costs exactly one upstream attempt,
+// although the client sends server/discover before initialize, so a wrong password
+// counts once toward an account lockout. It also fails if an SDK update asks for
+// the server more than once per session-creating request, as go-sdk v1.8.0 did.
+func TestRunHTTP_GatewayFailedConnectHitsCentreonOnce(t *testing.T) {
 	var logins, probeHits atomic.Int32
 	fakeMux := http.NewServeMux()
 	fakeMux.HandleFunc("POST /centreon/api/latest/login", func(w http.ResponseWriter, _ *http.Request) {
@@ -2105,10 +2146,16 @@ func TestRunHTTP_GatewayFailedLoginHitsCentreonOnce(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := rawMCP(t, http.MethodPost, base+"/mcp", "", testInitializeBody, tt.headers)
-			if r.status != http.StatusBadRequest {
-				t.Errorf("status = %d, want 400 (body %q)", r.status, r.body)
+			tt.counter.Store(0)
+			var discover atomic.Int32
+			httpClient := &http.Client{Transport: headerRoundTripper{discover: &discover, headers: tt.headers}}
+			c := mcp.NewClient(&mcp.Implementation{Name: "failed-connect-test", Version: "0"}, nil)
+			cs, err := c.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: base + "/mcp", HTTPClient: httpClient, DisableStandaloneSSE: true}, nil)
+			if err == nil {
+				_ = cs.Close()
+				t.Fatal("connect succeeded with rejected credentials")
 			}
+			requireDiscoverSent(t, &discover)
 			if got := tt.counter.Load(); got != 1 {
 				t.Errorf("upstream attempts = %d, want exactly 1", got)
 			}
@@ -2135,16 +2182,17 @@ func (b *syncBuffer) String() string {
 }
 
 // headerRoundTripper adds fixed headers to every outgoing request and counts the
-// POSTs that carry no Mcp-Session-Id, the only requests that can create a session.
+// server/discover POSTs the client sends, so a test that depends on the client's
+// discover-then-initialize opening can check the opening happened.
 type headerRoundTripper struct {
 	headers  map[string]string
-	creating *atomic.Int32
+	discover *atomic.Int32
 }
 
 func (h headerRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = r.Clone(r.Context())
-	if r.Method == http.MethodPost && r.Header.Get("Mcp-Session-Id") == "" {
-		h.creating.Add(1)
+	if r.Method == http.MethodPost && r.Header.Get(mcpMethodHeader) == methodServerDiscover {
+		h.discover.Add(1)
 	}
 	for k, v := range h.headers {
 		r.Header.Set(k, v)
@@ -2152,13 +2200,22 @@ func (h headerRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(r)
 }
 
+// requireDiscoverSent fails the test when the client sent no server/discover POST,
+// so an SDK update that stops sending it cannot make a discover test pass vacuously.
+func requireDiscoverSent(t *testing.T, discover *atomic.Int32) {
+	t.Helper()
+	if discover.Load() == 0 {
+		t.Fatal("client sent no server/discover POST; the test no longer covers it")
+	}
+}
+
 // TestRunHTTP_GatewaySessionBuildsOnce drives a real MCP client through the
 // gateway (connect, tools/list, tools/call) and pins that the per-session Centreon
-// client and tool registry are created once per session-creating POST, not once
-// per HTTP request, while the tool call is still served by the session. The
-// go-sdk v1.9.0 client opens with a server/discover POST (mcp/client.go:329) before
-// the legacy initialize, so the test counts the session-creating POSTs the client
-// actually sent instead of assuming one.
+// client and tool registry are created once for the whole connect, not once per
+// HTTP request, while the tool call is still served by the session. The go-sdk
+// v1.9.0 client opens with a server/discover POST (mcp/client.go:329) before the
+// legacy initialize; the test checks that opening happened, so the single build
+// shows discover costs none.
 func TestRunHTTP_GatewaySessionBuildsOnce(t *testing.T) {
 	var logins atomic.Int32
 	fakeMux := http.NewServeMux()
@@ -2179,8 +2236,8 @@ func TestRunHTTP_GatewaySessionBuildsOnce(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	base := startGatewayRunHTTP(t, logger)
 
-	var creating atomic.Int32
-	httpClient := &http.Client{Transport: headerRoundTripper{creating: &creating, headers: map[string]string{
+	var discover atomic.Int32
+	httpClient := &http.Client{Transport: headerRoundTripper{discover: &discover, headers: map[string]string{
 		"X-Centreon-Host":     fake.URL,
 		"X-Centreon-Username": "admin",
 		"X-Centreon-Password": "secret",
@@ -2212,13 +2269,11 @@ func TestRunHTTP_GatewaySessionBuildsOnce(t *testing.T) {
 	if got := logins.Load(); got != 1 {
 		t.Errorf("logins = %d, want 1", got)
 	}
+	requireDiscoverSent(t, &discover)
 	// Requests after connect (tools/list, tools/call, ...) carry a session id, so
-	// they must not have built anything. Count builds against session-creating POSTs.
-	if creating.Load() == 0 {
-		t.Fatal("client sent no session-creating POST")
-	}
-	if got, want := strings.Count(logs.String(), "gateway: created per-request client"), int(creating.Load()); got != want {
-		t.Errorf("per-session client created %d times for %d session-creating POSTs; log:\n%s", got, want, logs.String())
+	// they must not have built anything either.
+	if got := strings.Count(logs.String(), "gateway: created per-request client"); got != 1 {
+		t.Errorf("per-session client created %d times for one connect, want 1; log:\n%s", got, logs.String())
 	}
 }
 
