@@ -21,6 +21,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   extra request for the host plus one per template, and it returns an error
   instead of falling back when the detail route is missing. `macros` keeps
   listing only the direct macros. (#113)
+- `centreon_service_get` takes the same optional `includeInherited` flag. The
+  output gains `effective_macros`: the service's own `$_SERVICE*$` macros plus
+  those inherited along its service template chain, each with `inherited` and
+  `source`. Host macros and check command macros are not included. The call
+  costs one extra request for the service plus one per template, and it returns
+  an error when a template route is missing. `macros` keeps listing only the
+  direct macros.
 - `centreon_host_update` and `centreon_service_update` accept `comment`, plus
   `setMacros` and `removeMacros` to edit custom macros without replacing the
   whole set. The tools read the current direct macros, merge the edit, and send
@@ -33,7 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Updated `centreon-go-client` to v2.3.0.
+- Updated `centreon-go-client` to v2.4.0.
 - The notification policy tool descriptions now say that the recipient lists
   are the effective ones after template inheritance, include only active users
   and contact groups, and are limited to the caller's ACL scope for a non-admin
