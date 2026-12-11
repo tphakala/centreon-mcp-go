@@ -185,10 +185,10 @@ func pagedListBody(targetPage int) func(page int) string {
 	}
 }
 
-func TestNotificationPolicyServiceGet_ActivationLookupStopsAtServiceCap(t *testing.T) {
-	// The lookup scans ten pages of 100 services (1000 services) and then gives
-	// up; service 7 sits on page 11.
-	const cappedPages = 10
+func TestNotificationPolicyServiceGet_ActivationLookupStopsAtPageCap(t *testing.T) {
+	// The lookup reads ten pages of 100 services and then gives up; service 7
+	// sits on page 11.
+	const cappedPages = maxActivationLookupPages
 	client, listCalls, _ := newPolicyClient(t, policyFake{
 		policyStatus: http.StatusInternalServerError,
 		policyBody:   phpTypeErrorBody,
@@ -204,6 +204,80 @@ func TestNotificationPolicyServiceGet_ActivationLookupStopsAtServiceCap(t *testi
 		t.Errorf("list requests = %d, want exactly %d", got, cappedPages)
 	}
 	checkContains(t, text, []string{"centreon API error (HTTP 500)", "not an outage"}, []string{"deactivated"})
+}
+
+func TestNotificationPolicyServiceGet_ActivationLookupStopsOnEmptyPage(t *testing.T) {
+	// An empty page ends the lookup even when meta.total claims far more
+	// services, so the error path makes one list request, not total/limit.
+	client, listCalls, _ := newPolicyClient(t, policyFake{
+		policyStatus: http.StatusInternalServerError,
+		policyBody:   phpTypeErrorBody,
+		listStatus:   http.StatusOK,
+		listBodyFn: func(page int) string {
+			return `{"result":[],"meta":{"page":` + strconv.Itoa(page) + `,"limit":100,"total":100000}}`
+		},
+	})
+
+	res, _, text := callServicePolicy(t, client)
+	if !res.IsError {
+		t.Fatal("want IsError")
+	}
+	if got := listCalls.Load(); got != 1 {
+		t.Errorf("list requests = %d, want 1", got)
+	}
+	checkContains(t, text, []string{"centreon API error (HTTP 500)", "not an outage"}, []string{"deactivated"})
+}
+
+// otherServicesBody returns a list page holding n active services that are not
+// service 7, with the given meta limit and total.
+func otherServicesBody(n, limit, total int) string {
+	var b strings.Builder
+	b.WriteString(`{"result":[`)
+	for i := range n {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		b.WriteString(`{"id":` + strconv.Itoa(1000+i) + `,"name":"other","is_activated":true}`)
+	}
+	b.WriteString(`],"meta":{"page":1,"limit":` + strconv.Itoa(limit) + `,"total":` + strconv.Itoa(total) + `}}`)
+	return b.String()
+}
+
+func TestNotificationPolicyServiceGet_ActivationLookupLastPageRules(t *testing.T) {
+	tests := []struct {
+		name      string
+		body      string
+		wantCalls int64
+	}{
+		// Without a total, a page shorter than the page size is the last one.
+		{name: "short page without total", body: otherServicesBody(3, 100, 0), wantCalls: 1},
+		// Without a reported page size, the requested size decides what is short.
+		{name: "short page without limit or total", body: otherServicesBody(3, 0, 0), wantCalls: 1},
+		// A full page whose count reaches the total is the last one.
+		{name: "full page covering total", body: otherServicesBody(100, 100, 100), wantCalls: 1},
+		// The server's page size counts, not the requested one: 50 of 100
+		// services read means a second page.
+		{name: "server page size below request", body: otherServicesBody(50, 50, 100), wantCalls: 2},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			client, listCalls, _ := newPolicyClient(t, policyFake{
+				policyStatus: http.StatusInternalServerError,
+				policyBody:   phpTypeErrorBody,
+				listStatus:   http.StatusOK,
+				listBody:     tc.body,
+			})
+
+			res, _, text := callServicePolicy(t, client)
+			if !res.IsError {
+				t.Fatal("want IsError")
+			}
+			if got := listCalls.Load(); got != tc.wantCalls {
+				t.Errorf("list requests = %d, want %d", got, tc.wantCalls)
+			}
+			checkContains(t, text, []string{"centreon API error (HTTP 500)"}, []string{"deactivated"})
+		})
+	}
 }
 
 func TestNotificationPolicyServiceGet_ActivationLookupFollowsPages(t *testing.T) {

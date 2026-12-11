@@ -48,41 +48,63 @@ func notificationPolicyReason(err error) string {
 	return reason
 }
 
-// maxActivationLookupServices bounds how many of the host's services
-// serviceDeactivated scans (ten pages of maxPageSize).
-const maxActivationLookupServices = 10 * maxPageSize
+// maxActivationLookupPages bounds how many list requests serviceDeactivated
+// makes (pages of maxPageSize), whatever each page yields.
+const maxActivationLookupPages = 10
 
 // serviceDeactivated reports whether the host's service list positively shows
 // the service as deactivated. It returns true only when the lookup succeeds and
 // yields the service with is_activated false; a lookup error, a missing service
 // or an active service all return false, so the caller keeps the original
-// reason. A service beyond the first maxActivationLookupServices of the host is
-// not found, so it keeps the original reason too. The lookup error is logged
+// reason. A service beyond the first maxActivationLookupPages pages of the host
+// is not found, so it keeps the original reason too. The lookup error is logged
 // through redact.Reason and never rendered.
 //
 // It reads the host's service list rather than Services.Get because the detail
 // payload of Centreon SaaS has no is_activated field (so the client would decode
 // false for every service), while both list presenters emit it; the list route
-// exists from Centreon 23.10 (Centreon develop 9165df98).
+// exists from Centreon 23.10 (Centreon develop 9165df98). It pages with
+// Services.List rather than Services.All so the request count is bounded even
+// when a page comes back empty while meta.total says more remain.
 func serviceDeactivated(ctx context.Context, client *centreon.Client, hostID, serviceID int, logger *slog.Logger) bool {
-	scanned := 0
-	for svc, err := range client.Services.All(ctx,
-		centreon.WithSearch(centreon.Eq("host.id", hostID)),
-		centreon.WithLimit(maxPageSize)) {
+	for page := 1; page <= maxActivationLookupPages; page++ {
+		resp, err := client.Services.List(ctx,
+			centreon.WithSearch(centreon.Eq("host.id", hostID)),
+			centreon.WithLimit(maxPageSize),
+			centreon.WithPage(page))
 		if err != nil {
 			logger.Debug("centreon_notification_policy_service_get: activation lookup failed",
 				"error", redact.Reason(err), "hostID", hostID, "serviceID", serviceID)
 			return false
 		}
-		if svc.ID == serviceID {
-			return !svc.IsActivated
+		for i := range resp.Result {
+			if resp.Result[i].ID == serviceID {
+				return !resp.Result[i].IsActivated
+			}
 		}
-		scanned++
-		if scanned >= maxActivationLookupServices {
+		pageSize := resp.Meta.Limit
+		if pageSize <= 0 {
+			pageSize = maxPageSize
+		}
+		if lastActivationLookupPage(page, pageSize, resp.Meta.Total, len(resp.Result)) {
 			return false
 		}
 	}
 	return false
+}
+
+// lastActivationLookupPage reports whether the lookup has seen the host's last
+// page, given the page size the server reports: an empty page ends it, a
+// positive total ends it once the pages read cover the total, and without a
+// total a short page ends it.
+func lastActivationLookupPage(page, pageSize, total, count int) bool {
+	if count == 0 {
+		return true
+	}
+	if total > 0 {
+		return page*pageSize >= total
+	}
+	return count < pageSize
 }
 
 func notificationPolicyHostGetHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in HostIDInput) (*mcp.CallToolResult, any, error) {
