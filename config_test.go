@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLoadConfig_Valid(t *testing.T) {
@@ -72,6 +73,7 @@ func TestLoadConfig_Defaults(t *testing.T) {
 	t.Setenv("MCP_TRANSPORT", "")
 	t.Setenv("MCP_HTTP_PORT", "")
 	t.Setenv("MCP_HTTP_HOST", "")
+	t.Setenv("MCP_SESSION_TIMEOUT", "")
 	t.Setenv("AUTH_MODE", "")
 	t.Setenv("LOG_LEVEL", "")
 
@@ -480,6 +482,53 @@ func TestLoadConfig_HTTPPort(t *testing.T) {
 			}
 			if cfg.HTTPPort != tt.want {
 				t.Errorf("HTTPPort = %d, want %d", cfg.HTTPPort, tt.want)
+			}
+		})
+	}
+}
+
+func TestLoadConfig_SessionTimeout(t *testing.T) {
+	tests := []struct {
+		name    string
+		value   string
+		want    time.Duration
+		wantErr bool
+	}{
+		{"unset defaults to 30m", "", defaultSessionTimeout, false},
+		{"valid duration", "45m", 45 * time.Minute, false},
+		{"zero disables expiry", "0", 0, false},
+		{"negative errors", "-1m", 0, true},
+		{"missing unit errors", "30", 0, true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("CENTREON_HOST", "https://centreon.example.com")
+			t.Setenv("CENTREON_TOKEN", "tok")
+			t.Setenv("CENTREON_USERNAME", "")
+			t.Setenv("CENTREON_PASSWORD", "")
+			// Isolate from ambient values so the only error source is the timeout.
+			t.Setenv("CENTREON_ALLOWED_HOSTS", "")
+			t.Setenv("MCP_TRANSPORT", "")
+			t.Setenv("AUTH_MODE", "")
+			t.Setenv("MCP_HTTP_PORT", "")
+			t.Setenv("MCP_SESSION_TIMEOUT", tt.value)
+
+			cfg, err := LoadConfig()
+			if tt.wantErr {
+				if err == nil {
+					t.Fatal("expected error, got nil")
+				}
+				if !strings.Contains(err.Error(), "MCP_SESSION_TIMEOUT") {
+					t.Errorf("expected error about MCP_SESSION_TIMEOUT, got: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("expected no error, got: %v", err)
+			}
+			if cfg.SessionTimeout != tt.want {
+				t.Errorf("SessionTimeout = %v, want %v", cfg.SessionTimeout, tt.want)
 			}
 		})
 	}

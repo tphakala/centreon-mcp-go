@@ -68,6 +68,7 @@ All configuration is via environment variables.
 | `MCP_TRANSPORT`             | No       | `stdio`     | Transport mode: `stdio` or `http`                            |
 | `MCP_HTTP_PORT`             | No       | `8080`      | HTTP listen port (HTTP transport only)                       |
 | `MCP_HTTP_HOST`             | No       | `0.0.0.0`   | HTTP listen address (HTTP transport only)                    |
+| `MCP_SESSION_TIMEOUT`       | No       | `30m`       | Close an MCP session after this long without a request from its client, as a Go duration (`45m`, `2h`); `0` keeps idle sessions open. HTTP transport only. See [HTTP Transport Mode](#http-transport-mode). |
 | `MCP_READ_ONLY`             | No       | `false`     | Register the mutating tools but refuse them: any tool that writes to Centreon returns a read-only error and performs no action. Read tools are unaffected. |
 | `AUTH_MODE`                 | No       | `env`       | Authentication mode: `env` or `gateway`                      |
 | `CENTREON_ALLOWED_HOSTS`    | No       | (none)      | Gateway mode only: comma-separated allowlist of accepted `X-Centreon-Host` values. Unset or empty means any host is accepted. |
@@ -164,6 +165,8 @@ curl http://localhost:8080/health
 The `version` field reads `dev` for a build from source (`go build` or `go install`); official release binaries report their version tag, injected at build time.
 
 Configure your MCP client to connect to `http://localhost:8080/mcp`.
+
+Idle sessions are closed. When a session gets no POST request from its client for `MCP_SESSION_TIMEOUT` (default `30m`), the server closes it. The clock starts when the session's last POST finishes, so a long tool call does not expire its session. An open GET event stream does not count as activity: a client that only listens on that stream for longer than the timeout loses the session. Requests that carry the old `Mcp-Session-Id` then get HTTP 404 `session not found`, and the client has to start a new session with `initialize`; in gateway mode that request carries the `X-Centreon-*` headers again. Closing a session does not log out of Centreon, and the gateway token cache and shutdown logout work as before. Set `MCP_SESSION_TIMEOUT=0` to keep idle sessions open until the client ends them or the server stops.
 
 ## Gateway Mode
 

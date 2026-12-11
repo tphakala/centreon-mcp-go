@@ -1683,6 +1683,7 @@ const (
 	testInitializeBody = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`
 	testInitializedMsg = `{"jsonrpc":"2.0","method":"notifications/initialized"}`
 	testToolsListBody  = `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`
+	testPingMsg        = `{"jsonrpc":"2.0","id":2,"method":"ping"}`
 	testToolsCallBody  = `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"centreon_connection_test","arguments":{}}}`
 	testSessionVersion = "2025-06-18"
 )
@@ -1783,12 +1784,23 @@ func inMemoryToolCount(t *testing.T, s *mcp.Server) int {
 	return len(res.Tools)
 }
 
-// newCountingMCPServer serves newMCPHandler over httptest with a build function
-// that returns a real tool-bearing server and counts its calls. The Centreon
-// behind it is a local fake answering the credential probe route, so tool calls
-// never leave the machine. It returns the /mcp URL, the build counter, and a
-// reference server built the same way for tool-count comparisons.
-func newCountingMCPServer(t *testing.T) (string, *atomic.Int32, *mcp.Server) {
+// mcpTestServer is a running newMCPHandler test server.
+type mcpTestServer struct {
+	url    string
+	builds *atomic.Int32
+	// ref is a server built the same way as the handler's, for tool-count
+	// comparisons.
+	ref *mcp.Server
+	// liveSessions counts the sessions still open across every server the
+	// handler built, without sending a request that would reset the idle clock.
+	liveSessions func() int
+}
+
+// newMCPTestServer serves newMCPHandler over httptest with a build function that
+// returns a real tool-bearing server and counts its calls. The Centreon behind it
+// is a local fake answering the credential probe route, so tool calls never leave
+// the machine.
+func newMCPTestServer(t *testing.T, sessionTimeout time.Duration) mcpTestServer {
 	t.Helper()
 	logger := slog.New(slog.DiscardHandler)
 	fakeMux := http.NewServeMux()
@@ -1801,14 +1813,47 @@ func newCountingMCPServer(t *testing.T) (string, *atomic.Int32, *mcp.Server) {
 	if err != nil {
 		t.Fatalf("new client: %v", err)
 	}
-	var builds atomic.Int32
+	var (
+		builds  atomic.Int32
+		mu      sync.Mutex
+		servers []*mcp.Server
+	)
 	build := func(*http.Request) *mcp.Server {
 		builds.Add(1)
-		return buildServer(client, logger, "http://centreon.test", false)
+		s := buildServer(client, logger, "http://centreon.test", false)
+		mu.Lock()
+		servers = append(servers, s)
+		mu.Unlock()
+		return s
 	}
-	srv := httptest.NewServer(newMCPHandler(build, logger))
+	srv := httptest.NewServer(newMCPHandler(build, logger, sessionTimeout))
 	t.Cleanup(srv.Close)
-	return srv.URL, &builds, buildServer(client, logger, "http://centreon.test", false)
+	liveSessions := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		n := 0
+		for _, s := range servers {
+			for range s.Sessions() {
+				n++
+			}
+		}
+		return n
+	}
+	return mcpTestServer{
+		url:          srv.URL,
+		builds:       &builds,
+		ref:          buildServer(client, logger, "http://centreon.test", false),
+		liveSessions: liveSessions,
+	}
+}
+
+// newCountingMCPServer is newMCPTestServer with the production default timeout.
+// It returns the /mcp URL, the build counter, and a reference server built the
+// same way for tool-count comparisons.
+func newCountingMCPServer(t *testing.T) (string, *atomic.Int32, *mcp.Server) {
+	t.Helper()
+	s := newMCPTestServer(t, defaultSessionTimeout)
+	return s.url, s.builds, s.ref
 }
 
 // sessionScenario drives one request sequence against the /mcp URL; ref is a
@@ -1921,6 +1966,79 @@ func TestMCPHandler_BuildsServerOncePerSession(t *testing.T) {
 			}
 		})
 	}
+}
+
+// waitSessionsClosed fails the test unless srv has no live session within 10s.
+func waitSessionsClosed(t *testing.T, srv mcpTestServer, idle time.Duration) {
+	t.Helper()
+	const limit = 10 * time.Second
+	deadline := time.Now().Add(limit)
+	for srv.liveSessions() != 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("session still open %v after a %v idle timeout", limit, idle)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// waitSessionNotFound polls POSTs with the session id until one answers 404. It
+// polls because the SDK closes the connection before the handler forgets the id
+// (mcp/server.go:2473-2476 at go-sdk v1.9.0), and a POST in between is answered
+// by the closing transport, not with 404.
+func waitSessionNotFound(t *testing.T, url, sid string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		r := rawMCP(t, http.MethodPost, url, sid, testPingMsg, nil)
+		if r.status == http.StatusNotFound {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("expired session id: status %d, want %d, body %q", r.status, http.StatusNotFound, r.body)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// TestMCPHandler_SessionTimeout pins that newMCPHandler passes its timeout to the
+// SDK as an idle timeout: a session with no POST is closed and its id then
+// answers 404, while a session that keeps sending POSTs outlives the timeout.
+func TestMCPHandler_SessionTimeout(t *testing.T) {
+	t.Run("idle session is closed and its id answers 404", func(t *testing.T) {
+		idle := 200 * time.Millisecond
+		srv := newMCPTestServer(t, idle)
+		sid := initSession(t, srv.url)
+		if r := rawMCP(t, http.MethodPost, srv.url, sid, testInitializedMsg, nil); r.status != http.StatusAccepted {
+			t.Fatalf("notifications/initialized: status %d, body %q", r.status, r.body)
+		}
+		// Send nothing while waiting: a POST would restart the idle clock.
+		waitSessionsClosed(t, srv, idle)
+		waitSessionNotFound(t, srv.url, sid)
+	})
+
+	t.Run("POSTs inside the window keep the session open", func(t *testing.T) {
+		idle := time.Second
+		gap := 300 * time.Millisecond
+		srv := newMCPTestServer(t, idle)
+		sid := initSession(t, srv.url)
+		if r := rawMCP(t, http.MethodPost, srv.url, sid, testInitializedMsg, nil); r.status != http.StatusAccepted {
+			t.Fatalf("notifications/initialized: status %d, body %q", r.status, r.body)
+		}
+		// Five gaps total 1.5s, longer than the idle timeout, so only POSTs
+		// restarting the clock can keep the session.
+		for i := range 5 {
+			time.Sleep(gap)
+			r := rawMCP(t, http.MethodPost, srv.url, sid, testPingMsg, nil)
+			if r.status != http.StatusOK {
+				t.Fatalf("ping %d: status %d, body %q", i, r.status, r.body)
+			}
+			// A 200 alone could come from a closing transport; a result proves the
+			// session answered.
+			if _, ok := rpcPayload(t, r.body)["result"]; !ok {
+				t.Fatalf("ping %d: no result in %q", i, r.body)
+			}
+		}
+	})
 }
 
 // startGatewayRunHTTP starts runHTTP in gateway mode on a free loopback port
