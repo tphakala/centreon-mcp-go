@@ -1572,6 +1572,67 @@ func connectStdio(t *testing.T, ctx context.Context, c *mcp.Client, transport mc
 	}
 }
 
+// TestRunStdio_LogoutOnReturnOnlyInPasswordMode pins runStdio's session
+// cleanup: in password mode the session it logged in is logged out when it
+// returns; in token mode the operator-supplied token is never logged out.
+// Dropping the deferred logout fails the password row; running it in token mode
+// fails the token row.
+func TestRunStdio_LogoutOnReturnOnlyInPasswordMode(t *testing.T) {
+	tests := []struct {
+		name        string
+		token       string
+		wantLogouts int32
+	}{
+		{"password mode logs out", "", 1},
+		{"token mode keeps the token", "operator-tok", 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var logouts atomic.Int32
+			fakeMux := http.NewServeMux()
+			fakeMux.HandleFunc("POST /centreon/api/latest/login", func(w http.ResponseWriter, _ *http.Request) {
+				_ = json.NewEncoder(w).Encode(map[string]any{"security": map[string]any{"token": "tok-session"}})
+			})
+			fakeMux.HandleFunc(credentialProbeRoute, func(w http.ResponseWriter, _ *http.Request) {
+				_ = json.NewEncoder(w).Encode(map[string]any{})
+			})
+			fakeMux.HandleFunc("GET /centreon/api/latest/logout", func(w http.ResponseWriter, _ *http.Request) {
+				logouts.Add(1)
+				w.WriteHeader(http.StatusOK)
+			})
+			fake := httptest.NewServer(fakeMux)
+			defer fake.Close()
+
+			cfg := &Config{
+				Host:      fake.URL,
+				Username:  "admin",
+				Password:  "pw",
+				Token:     tt.token,
+				Transport: transportStdio,
+				AllowHTTP: true,
+			}
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			clientTransport, serverTransport := mcp.NewInMemoryTransports()
+			errCh := make(chan error, 1)
+			go func() { errCh <- runStdio(ctx, cfg, slog.New(slog.DiscardHandler), nil, serverTransport) }()
+
+			c := mcp.NewClient(&mcp.Implementation{Name: "logout-test", Version: "0"}, nil)
+			cs := connectStdio(t, ctx, c, clientTransport, errCh)
+			_ = cs.Close()
+
+			cancel()
+			waitRunReturn(t, errCh, "runStdio", context.Canceled)
+
+			if got := logouts.Load(); got != tt.wantLogouts {
+				t.Errorf("logout requests after runStdio returned = %d, want %d", got, tt.wantLogouts)
+			}
+		})
+	}
+}
+
 // TestCheckCredentials_UsesACLActions pins #110: credential validation reads
 // GET /users/acl/actions, which any authenticated user may call, and never the
 // realtime host status aggregate, which can outlast httpClientTimeout on a large
