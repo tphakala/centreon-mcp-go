@@ -188,8 +188,38 @@ func TestDoctorReport_BadCredentials(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			runBadCredentialsTest(t, tt.statusCode, tt.useToken)
 		})
+	}
+}
+
+// TestDoctorReport_ClientConstructionError covers the branch where the
+// centreon client cannot be built for cfg.Host. LoadConfig rejects such a host
+// before runDoctor gets here, so the test hands doctorReport an unparseable host
+// directly. The report must exit with the config error code and never print the
+// password carried in the host's userinfo.
+func TestDoctorReport_ClientConstructionError(t *testing.T) {
+	t.Parallel()
+	const secret = "s3cr3t-pw"
+	cfg := &Config{
+		Host:      "https://admin:" + secret + "@[::1",
+		Token:     "tok",
+		Transport: transportStdio,
+		AuthMode:  authModeEnv,
+	}
+
+	var buf bytes.Buffer
+	code := doctorReport(t.Context(), cfg, failDNSClient(), &buf)
+	if code != doctorExitConfigError {
+		t.Fatalf("expected exit code %d, got %d. Output:\n%s", doctorExitConfigError, code, buf.String())
+	}
+	out := buf.String()
+	if !strings.Contains(out, "config: FAIL: cannot create client for host") {
+		t.Errorf("expected the client construction failure line, got:\n%s", out)
+	}
+	if strings.Contains(out, secret) {
+		t.Errorf("doctor output leaked the password from the host URL:\n%s", out)
 	}
 }
 

@@ -1447,10 +1447,7 @@ func TestRunStdio_ToolResponseReportsRedactedHost(t *testing.T) {
 	go func() { errCh <- runStdio(ctx, cfg, logger, nil, serverTransport) }()
 
 	c := mcp.NewClient(&mcp.Implementation{Name: "issue64-stdio-test", Version: "0"}, nil)
-	cs, err := c.Connect(ctx, clientTransport, nil)
-	if err != nil {
-		t.Fatalf("client connect: %v", err)
-	}
+	cs := connectStdio(t, ctx, c, clientTransport, errCh)
 	t.Cleanup(func() { _ = cs.Close() })
 
 	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "centreon_connection_test"})
@@ -1535,10 +1532,7 @@ func TestRunStdio_TokenPreflightSuccessProceeds(t *testing.T) {
 	go func() { errCh <- runStdio(ctx, cfg, slog.New(slog.DiscardHandler), nil, serverTransport) }()
 
 	c := mcp.NewClient(&mcp.Implementation{Name: "preflight-test", Version: "0"}, nil)
-	cs, err := c.Connect(ctx, clientTransport, nil)
-	if err != nil {
-		t.Fatalf("client connect: %v", err)
-	}
+	cs := connectStdio(t, ctx, c, clientTransport, errCh)
 	_ = cs.Close()
 
 	cancel()
@@ -1546,6 +1540,35 @@ func TestRunStdio_TokenPreflightSuccessProceeds(t *testing.T) {
 
 	if got := probeHits.Load(); got != 1 {
 		t.Errorf("expected credential probe to be called exactly once during preflight, got %d", got)
+	}
+}
+
+// connectStdio connects c to a runStdio started in the background, whose result
+// arrives on errCh. If runStdio returns before serving (a rejected credential
+// probe, for example), nothing answers the in-memory transport and Connect would
+// block until the test binary times out; racing it against errCh fails the test
+// at once with runStdio's error instead. The caller must cancel ctx on every
+// exit path, which also ends the Connect goroutine after such a failure.
+func connectStdio(t *testing.T, ctx context.Context, c *mcp.Client, transport mcp.Transport, errCh <-chan error) *mcp.ClientSession {
+	t.Helper()
+	type result struct {
+		cs  *mcp.ClientSession
+		err error
+	}
+	connected := make(chan result, 1)
+	go func() {
+		cs, err := c.Connect(ctx, transport, nil)
+		connected <- result{cs, err}
+	}()
+	select {
+	case err := <-errCh:
+		t.Fatalf("runStdio returned before serving: %v", err)
+		return nil
+	case r := <-connected:
+		if r.err != nil {
+			t.Fatalf("client connect: %v", r.err)
+		}
+		return r.cs
 	}
 }
 
