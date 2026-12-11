@@ -49,8 +49,7 @@ func notificationPolicyReason(err error) string {
 }
 
 // maxActivationLookupServices bounds how many of the host's services
-// serviceDeactivated scans (ten pages of maxPageSize), so a host whose list never
-// ends cannot keep the lookup running.
+// serviceDeactivated scans (ten pages of maxPageSize).
 const maxActivationLookupServices = 10 * maxPageSize
 
 // serviceDeactivated reports whether the host's service list positively shows
