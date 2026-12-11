@@ -50,6 +50,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- HTTP transport: a client that sends `server/discover` before `initialize`, as
+  the Go MCP SDK client does by default, no longer costs a second tool registry
+  build per connect. The server answers `server/discover` with HTTP 400 without
+  contacting Centreon or building a tool registry, and the client continues with
+  `initialize`. In gateway mode a wrong password or an
+  invalid token now makes one failed request to Centreon per connect instead of
+  two. (#103)
 - `centreon_notification_policy_service_get` reports when a service is
   deactivated. Centreon can answer HTTP 500 instead of a policy for a deactivated
   service; on that error the tool now checks the host's service list and, when
