@@ -399,8 +399,8 @@ func TestServiceGetHandler_IncludeInherited_SendsPath(t *testing.T) {
 // TestServiceGet_SessionAcceptsIncludeInherited calls centreon_service_get over a
 // real MCP session, so the generated input schema and its JSON names decide
 // whether includeInherited reaches the handler. Renaming or dropping the
-// includeInherited JSON tag leaves the flag unset and the output without
-// effective_macros, which turns this red.
+// includeInherited JSON tag makes the call fail or drops effective_macros from
+// the output, either of which turns this red.
 func TestServiceGet_SessionAcceptsIncludeInherited(t *testing.T) {
 	client, _ := newServiceInheritedClient(t)
 	ctx := t.Context()
