@@ -392,7 +392,7 @@ func runHTTP(ctx context.Context, cfg *Config, logger *slog.Logger, httpClient *
 	shutdownDone := make(chan struct{})
 	go gracefulShutdown(serveCtx, httpServer, sharedClient, tokenCache, cfg, logger, httpClient, shutdownDone)
 
-	logger.Info("centreon-mcp-go HTTP server listening", "addr", addr, "authMode", cfg.AuthMode, "sessionTimeout", cfg.SessionTimeout)
+	logger.Info("centreon-mcp-go HTTP server listening", "addr", addr, "authMode", cfg.AuthMode, "sessionTimeout", cfg.SessionTimeout.String())
 	err := httpServer.ListenAndServe()
 	if !errors.Is(err, http.ErrServerClosed) {
 		// A startup error (e.g. a failed bind) returns here without ctx being
