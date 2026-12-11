@@ -625,6 +625,86 @@ func TestHostGetHandlerFn_IncludeInherited_Detail404IsError(t *testing.T) {
 	}
 }
 
+// TestHostGetHandlerFn_IncludeInherited_DetailRouteNotFoundHint pins that a
+// routing 404 on the detail GET with includeInherited is classified with
+// versionSensitiveReason: the error carries the precise "API route not present"
+// wording. Swapping versionSensitiveReason for redact.Reason on that path turns
+// this red.
+func TestHostGetHandlerFn_IncludeInherited_DetailRouteNotFoundHint(t *testing.T) {
+	f := newInheritedFixture(t)
+	routeMissing := func(_ context.Context, _ int) (*centreon.HostDetail, error) {
+		return nil, &centreon.APIError{HTTPStatus: http.StatusNotFound, Message: `No route found for "GET /centreon/api/latest/configuration/hosts/7"`}
+	}
+	res, _, err := hostGetHandlerFn(routeMissing, f.failByID, failResolve(t), testLogger(t))(t.Context(), &mcp.CallToolRequest{}, includeInherited)
+	if err != nil || !res.IsError {
+		t.Fatalf("want an error result, got err=%v res=%s", err, textOf(t, res))
+	}
+	if txt := textOf(t, res); !strings.Contains(txt, "API route not present") || !strings.Contains(txt, "retry without includeInherited") {
+		t.Errorf("want the precise routing hint and the retry hint, got: %s", txt)
+	}
+}
+
+// TestHostGetHandlerFn_IncludeInherited_ResolveRouteNotFoundHint pins that a
+// resolve failure is classified with versionSensitiveReason: a routing 404 (a
+// host template detail route absent on an older Centreon) renders the precise
+// "API route not present" wording. Swapping versionSensitiveReason for
+// redact.Reason in hostGetWithInherited turns this red.
+func TestHostGetHandlerFn_IncludeInherited_ResolveRouteNotFoundHint(t *testing.T) {
+	f := newInheritedFixture(t)
+	resolve := func(_ context.Context, _ int) ([]centreon.EffectiveMacro, error) {
+		return nil, &centreon.APIError{HTTPStatus: http.StatusNotFound, Message: `No route found for "GET /centreon/api/latest/configuration/hosts/templates/10"`}
+	}
+	res, _, err := hostGetHandlerFn(f.getDetail, f.failByID, resolve, testLogger(t))(t.Context(), &mcp.CallToolRequest{}, includeInherited)
+	if err != nil || !res.IsError {
+		t.Fatalf("want an error result, got err=%v res=%s", err, textOf(t, res))
+	}
+	if txt := textOf(t, res); !strings.Contains(txt, "API route not present") || !strings.Contains(txt, "failed to resolve inherited macros for host 7") {
+		t.Errorf("want the resolve error with the precise routing hint, got: %s", txt)
+	}
+}
+
+// TestHostGet_SessionAcceptsIncludeInherited calls centreon_host_get over a real
+// MCP session against a fake Centreon serving host 7 (template 10) and template
+// 10, so the generated input schema and its JSON names decide whether
+// includeInherited reaches the handler. Renaming or dropping the includeInherited
+// JSON tag on HostGetInput makes the call fail or drops effective_macros from the
+// output, either of which turns this red.
+func TestHostGet_SessionAcceptsIncludeInherited(t *testing.T) {
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/configuration/hosts/templates/10"):
+			_, _ = w.Write([]byte(`{"id":10,"name":"tpl-snmp","macros":[{"name":"COMMUNITY","value":"snmp","is_password":false}]}`))
+		case strings.HasSuffix(r.URL.Path, "/configuration/hosts/7"):
+			_, _ = w.Write([]byte(`{"id":7,"name":"web01","templates":[{"id":10,"name":"tpl-snmp"}],"macros":[]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(fake.Close)
+	client, err := centreon.NewClient(fake.URL, centreon.WithAPIToken("t"))
+	if err != nil {
+		t.Fatalf("new client: %v", err)
+	}
+	ctx := t.Context()
+	cs := registerAllSession(t, ctx, client, false)
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "centreon_host_get", Arguments: map[string]any{
+		"id":               7,
+		"includeInherited": true,
+	}})
+	if err != nil {
+		t.Fatalf("CallTool returned a protocol error: %v", err)
+	}
+	if res.IsError {
+		t.Fatalf("unexpected tool error: %s", textOf(t, res))
+	}
+	var got hostWithEffective
+	unmarshalFenced(t, res, &got)
+	if len(got.EffectiveMacros) != 1 || got.EffectiveMacros[0].Name != "COMMUNITY" || !got.EffectiveMacros[0].Inherited {
+		t.Errorf("effective_macros = %+v, want the inherited COMMUNITY macro", got.EffectiveMacros)
+	}
+}
+
 // ---- Host update: comment, setMacros, removeMacros ----
 
 const macroWireHostDetail = `{"id":7,"name":"web01","macros":[` +
