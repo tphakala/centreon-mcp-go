@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-11
+
 ### Added
 
 - `centreon_host_template_get` and `centreon_service_template_get`: fetch one
@@ -287,7 +289,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Initial tagged release.
 
-[Unreleased]: https://github.com/tphakala/centreon-mcp-go/compare/v2.0.1...HEAD
+[Unreleased]: https://github.com/tphakala/centreon-mcp-go/compare/v2.1.0...HEAD
+[2.1.0]: https://github.com/tphakala/centreon-mcp-go/compare/v2.0.1...v2.1.0
 [2.0.1]: https://github.com/tphakala/centreon-mcp-go/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/tphakala/centreon-mcp-go/compare/v1.0.0...v2.0.0
 [1.0.0]: https://github.com/tphakala/centreon-mcp-go/releases/tag/v1.0.0
