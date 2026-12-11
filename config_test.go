@@ -494,7 +494,7 @@ func TestLoadConfig_SessionTimeout(t *testing.T) {
 		want    time.Duration
 		wantErr bool
 	}{
-		{"unset defaults to 30m", "", defaultSessionTimeout, false},
+		{"unset defaults to 30m", "", 30 * time.Minute, false},
 		{"valid duration", "45m", 45 * time.Minute, false},
 		{"zero disables expiry", "0", 0, false},
 		{"negative errors", "-1m", 0, true},
