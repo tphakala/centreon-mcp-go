@@ -139,7 +139,7 @@ func RegisterHostConfigTools(s *Registrar, client *centreon.Client, logger *slog
 
 	addTool(s, &mcp.Tool{
 		Name:        "centreon_host_template_get",
-		Description: "Fetch the stored configuration of a single host template by its numeric ID, including the custom macros defined on it (password values are null because Centreon never returns them) and its parent templates in the templates field. Use this to see what a template contributes to the hosts that inherit from it; to find template IDs use centreon_host_template_list. Requires id and returns configuration only. On a Centreon without the per-template detail route the tool reports it as unsupported on this Centreon version. Read-only.",
+		Description: "Fetch the stored configuration of a single host template by its numeric ID, including the custom macros defined on it (password values are null because Centreon never returns them) and its parent templates in the templates field. Use this to see what a template contributes to the hosts that inherit from it; to find template IDs use centreon_host_template_list. Requires id and returns configuration only. On a Centreon without the per-template detail route the tool reports it as unsupported on this Centreon version. Templates expose no notification recipients; for the effective recipients use centreon_notification_policy_host_get or centreon_notification_policy_service_get on a host or service. Read-only.",
 		Annotations: readOnlyTool("Get host template"),
 	}, hostTemplateGetHandler(client, logger))
 }

@@ -115,7 +115,7 @@ func RegisterServiceConfigTools(s *Registrar, client *centreon.Client, logger *s
 
 	addTool(s, &mcp.Tool{
 		Name:        "centreon_service_template_get",
-		Description: "Fetch the stored configuration of a single service template by its numeric id, including the custom macros defined on it (password values are null because Centreon never returns them), its parent service template in service_template_id, and the host templates it is attached to in host_templates. Use this to see what a template contributes to the services that inherit from it; to find template ids use centreon_service_template_list. Requires id and returns configuration only. On a Centreon without the per-template detail route the tool reports it as unsupported on this Centreon version. Read-only.",
+		Description: "Fetch the stored configuration of a single service template by its numeric id, including the custom macros defined on it (password values are null because Centreon never returns them), its parent service template in service_template_id, and the host templates it is attached to in host_templates. Use this to see what a template contributes to the services that inherit from it; to find template ids use centreon_service_template_list. Requires id and returns configuration only. On a Centreon without the per-template detail route the tool reports it as unsupported on this Centreon version. Templates expose no notification recipients; for the effective recipients use centreon_notification_policy_host_get or centreon_notification_policy_service_get on a host or service. Read-only.",
 		Annotations: readOnlyTool("Get service template"),
 	}, serviceTemplateGetHandler(client, logger))
 }

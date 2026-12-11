@@ -34,9 +34,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Updated `centreon-go-client` to v2.3.0.
+- The notification policy tool descriptions now say that the recipient lists
+  are the effective ones after template inheritance, include only active users
+  and contact groups, and are limited to the caller's ACL scope for a non-admin
+  token, and they list why a list can be empty. The template get tools say that
+  templates expose no recipients. Template recipients are not available through
+  the Centreon API. (#114)
 
 ### Fixed
 
+- `centreon_notification_policy_service_get` reports when a service is
+  deactivated. Centreon answers HTTP 500 instead of a policy for a deactivated
+  service; on that error the tool now checks the host's service list and, when
+  the service is deactivated, says so instead of a bare HTTP 500. A 500 from
+  either notification policy tool also notes that this endpoint has known
+  Centreon defects, so it is not read as an outage. (#116)
 - `centreon_service_get` no longer says that its macros include those inherited
   from service templates and commands: the detail route returns only the macros
   defined directly on the service.

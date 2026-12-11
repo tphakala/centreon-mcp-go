@@ -318,8 +318,15 @@ func buildMonitoringListOptions(in MonitoringListInput) []centreon.ListOption {
 // reads only the trusted HTTPStatus integer, never the error's message, so it
 // cannot leak a credential (see internal/redact).
 func isNotFoundStatus(err error) bool {
+	return hasHTTPStatus(err, http.StatusNotFound)
+}
+
+// hasHTTPStatus reports whether err is a Centreon *APIError carrying the given
+// HTTP status. Like isNotFoundStatus it reads only the trusted HTTPStatus
+// integer, never the error's message, so it cannot leak a credential.
+func hasHTTPStatus(err error, status int) bool {
 	if apiErr, ok := errors.AsType[*centreon.APIError](err); ok {
-		return apiErr.HTTPStatus == http.StatusNotFound
+		return apiErr.HTTPStatus == status
 	}
 	return false
 }
