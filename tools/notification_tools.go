@@ -48,17 +48,25 @@ func notificationPolicyReason(err error) string {
 	return reason
 }
 
+// maxActivationLookupServices bounds how many of the host's services
+// serviceDeactivated scans (ten pages of maxPageSize), so a host whose list never
+// ends cannot keep the lookup running.
+const maxActivationLookupServices = 10 * maxPageSize
+
 // serviceDeactivated reports whether the host's service list positively shows
 // the service as deactivated. It returns true only when the lookup succeeds and
 // yields the service with is_activated false; a lookup error, a missing service
 // or an active service all return false, so the caller keeps the original
-// reason. The lookup error is logged through redact.Reason and never rendered.
+// reason. A service beyond the first maxActivationLookupServices of the host is
+// not found, so it keeps the original reason too. The lookup error is logged
+// through redact.Reason and never rendered.
 //
 // It reads the host's service list rather than Services.Get because the detail
 // payload of Centreon SaaS has no is_activated field (so the client would decode
 // false for every service), while both list presenters emit it; the list route
 // exists from Centreon 23.10 (Centreon develop 9165df98).
 func serviceDeactivated(ctx context.Context, client *centreon.Client, hostID, serviceID int, logger *slog.Logger) bool {
+	scanned := 0
 	for svc, err := range client.Services.All(ctx,
 		centreon.WithSearch(centreon.Eq("host.id", hostID)),
 		centreon.WithLimit(maxPageSize)) {
@@ -69,6 +77,10 @@ func serviceDeactivated(ctx context.Context, client *centreon.Client, hostID, se
 		}
 		if svc.ID == serviceID {
 			return !svc.IsActivated
+		}
+		scanned++
+		if scanned >= maxActivationLookupServices {
+			return false
 		}
 	}
 	return false

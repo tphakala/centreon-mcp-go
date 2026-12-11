@@ -3,6 +3,8 @@ package tools
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -20,15 +22,18 @@ type policyFake struct {
 	policyBody   string
 	listStatus   int
 	listBody     string
+	// listBodyFn, when set, builds the list body from the requested page and
+	// replaces listBody.
+	listBodyFn func(page int) string
 }
 
 // newPolicyClient starts a fake Centreon and returns a client for it, the
-// number of service list requests it saw, and the last `search` query value the
-// list route received.
-func newPolicyClient(t *testing.T, f policyFake) (client *centreon.Client, listCalls *atomic.Int64, listSearch *atomic.Value) {
+// number of service list requests it saw, and the query (a url.Values) of the
+// last list request.
+func newPolicyClient(t *testing.T, f policyFake) (client *centreon.Client, listCalls *atomic.Int64, listQuery *atomic.Value) {
 	t.Helper()
 	listCalls = &atomic.Int64{}
-	listSearch = &atomic.Value{}
+	listQuery = &atomic.Value{}
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
@@ -37,9 +42,14 @@ func newPolicyClient(t *testing.T, f policyFake) (client *centreon.Client, listC
 			_, _ = w.Write([]byte(f.policyBody))
 		case strings.HasSuffix(r.URL.Path, "/configuration/services"):
 			listCalls.Add(1)
-			listSearch.Store(r.URL.Query().Get("search"))
+			listQuery.Store(r.URL.Query())
+			body := f.listBody
+			if f.listBodyFn != nil {
+				page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+				body = f.listBodyFn(page)
+			}
 			w.WriteHeader(f.listStatus)
-			_, _ = w.Write([]byte(f.listBody))
+			_, _ = w.Write([]byte(body))
 		default:
 			http.NotFound(w, r)
 		}
@@ -49,7 +59,7 @@ func newPolicyClient(t *testing.T, f policyFake) (client *centreon.Client, listC
 	if err != nil {
 		t.Fatalf("new client: %v", err)
 	}
-	return c, listCalls, listSearch
+	return c, listCalls, listQuery
 }
 
 func listBodyOf(items string) string {
@@ -82,7 +92,7 @@ func checkContains(t *testing.T, text string, want, notWant []string) {
 }
 
 func TestNotificationPolicyServiceGet_DeactivatedServiceReportsDeactivated(t *testing.T) {
-	client, listCalls, listSearch := newPolicyClient(t, policyFake{
+	client, listCalls, listQuery := newPolicyClient(t, policyFake{
 		policyStatus: http.StatusInternalServerError,
 		policyBody:   phpTypeErrorBody,
 		listStatus:   http.StatusOK,
@@ -100,7 +110,8 @@ func TestNotificationPolicyServiceGet_DeactivatedServiceReportsDeactivated(t *te
 	if got := listCalls.Load(); got != 1 {
 		t.Errorf("list requests = %d, want 1", got)
 	}
-	if got, _ := listSearch.Load().(string); got != `{"host.id":{"$eq":2}}` {
+	q, _ := listQuery.Load().(url.Values)
+	if got := q.Get("search"); got != `{"host.id":{"$eq":2}}` {
 		t.Errorf("list search = %q, want the host.id equality filter", got)
 	}
 }
@@ -150,6 +161,49 @@ func TestNotificationPolicyServiceGet_500WithoutConfirmedDeactivationKeepsGeneri
 				append([]string{"deactivated", "must be of type array"}, tc.notWant...))
 		})
 	}
+}
+
+// pagedListBody serves full pages of services that are not the one under test,
+// and puts the deactivated service 7 on page targetPage. The meta total is far
+// above any cap, so only the caller stops the walk.
+func pagedListBody(targetPage int) func(page int) string {
+	return func(page int) string {
+		var b strings.Builder
+		b.WriteString(`{"result":[`)
+		if page == targetPage {
+			b.WriteString(`{"id":7,"name":"svc","is_activated":false}`)
+		} else {
+			for i := range maxPageSize {
+				if i > 0 {
+					b.WriteString(",")
+				}
+				b.WriteString(`{"id":` + strconv.Itoa(1000+page*maxPageSize+i) + `,"name":"other","is_activated":true}`)
+			}
+		}
+		b.WriteString(`],"meta":{"page":` + strconv.Itoa(page) + `,"limit":100,"total":100000}}`)
+		return b.String()
+	}
+}
+
+func TestNotificationPolicyServiceGet_ActivationLookupStopsAtServiceCap(t *testing.T) {
+	// The lookup scans ten pages of 100 services (1000 services) and then gives
+	// up; service 7 sits on page 11.
+	const cappedPages = 10
+	client, listCalls, _ := newPolicyClient(t, policyFake{
+		policyStatus: http.StatusInternalServerError,
+		policyBody:   phpTypeErrorBody,
+		listStatus:   http.StatusOK,
+		listBodyFn:   pagedListBody(cappedPages + 1),
+	})
+
+	res, _, text := callServicePolicy(t, client)
+	if !res.IsError {
+		t.Fatal("want IsError")
+	}
+	if got := listCalls.Load(); got != cappedPages {
+		t.Errorf("list requests = %d, want exactly %d", got, cappedPages)
+	}
+	checkContains(t, text, []string{"centreon API error (HTTP 500)", "not an outage"}, []string{"deactivated"})
 }
 
 func TestNotificationPolicyServiceGet_NoFollowUpUnless500(t *testing.T) {
