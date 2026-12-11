@@ -8,10 +8,15 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // defaultHTTPPort is the listen port used when MCP_HTTP_PORT is unset.
 const defaultHTTPPort = 8080
+
+// defaultSessionTimeout is the idle timeout for HTTP transport MCP sessions used
+// when MCP_SESSION_TIMEOUT is unset.
+const defaultSessionTimeout = 30 * time.Minute
 
 // URL schemes accepted for a Centreon host. These name a URL scheme and are
 // deliberately separate from the transport* constants (which name the MCP
@@ -35,8 +40,11 @@ type Config struct {
 	Transport string
 	HTTPPort  int
 	HTTPHost  string
-	AuthMode  string
-	LogLevel  string
+	// SessionTimeout closes an HTTP transport MCP session after this long without
+	// a POST from its client (MCP_SESSION_TIMEOUT). Zero disables expiry.
+	SessionTimeout time.Duration
+	AuthMode       string
+	LogLevel       string
 	// AllowedHosts restricts the X-Centreon-Host header in gateway mode.
 	// Empty means no restriction (any host accepted).
 	AllowedHosts []string
@@ -111,6 +119,11 @@ func LoadConfig() (Config, error) {
 	}
 	cfg.HTTPPort = port
 
+	cfg.SessionTimeout, err = loadSessionTimeout()
+	if err != nil {
+		return Config{}, err
+	}
+
 	cfg.AllowSelfSigned, err = parseBoolEnv("CENTREON_ALLOW_SELF_SIGNED")
 	if err != nil {
 		return Config{}, err
@@ -158,6 +171,24 @@ func loadHTTPPort() (int, error) {
 		return 0, fmt.Errorf("MCP_HTTP_PORT must be between 1 and 65535, got %d", port)
 	}
 	return port, nil
+}
+
+// loadSessionTimeout resolves the MCP_SESSION_TIMEOUT value as a Go duration
+// such as 30m or 2h. An unset or empty variable yields defaultSessionTimeout, a
+// value of 0 disables expiry, and an unparsable or negative value is an error.
+func loadSessionTimeout() (time.Duration, error) {
+	raw := os.Getenv("MCP_SESSION_TIMEOUT")
+	if raw == "" {
+		return defaultSessionTimeout, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil {
+		return 0, fmt.Errorf("invalid MCP_SESSION_TIMEOUT value %q: expected a Go duration such as 30m or 1h, or 0 to disable", raw)
+	}
+	if d < 0 {
+		return 0, fmt.Errorf("MCP_SESSION_TIMEOUT must not be negative, got %q", raw)
+	}
+	return d, nil
 }
 
 // loadAllowedHosts reads and parses the CENTREON_ALLOWED_HOSTS allowlist.

@@ -357,7 +357,7 @@ func runHTTP(ctx context.Context, cfg *Config, logger *slog.Logger, httpClient *
 		return gatewayServer(r, cfg, tokenCache, logger, httpClient)
 	}
 
-	mcpHandler := newMCPHandler(getServer, logger)
+	mcpHandler := newMCPHandler(getServer, logger, cfg.SessionTimeout)
 
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", mcpHandler)
@@ -392,7 +392,7 @@ func runHTTP(ctx context.Context, cfg *Config, logger *slog.Logger, httpClient *
 	shutdownDone := make(chan struct{})
 	go gracefulShutdown(serveCtx, httpServer, sharedClient, tokenCache, cfg, logger, httpClient, shutdownDone)
 
-	logger.Info("centreon-mcp-go HTTP server listening", "addr", addr, "authMode", cfg.AuthMode)
+	logger.Info("centreon-mcp-go HTTP server listening", "addr", addr, "authMode", cfg.AuthMode, "sessionTimeout", cfg.SessionTimeout.String())
 	err := httpServer.ListenAndServe()
 	if !errors.Is(err, http.ErrServerClosed) {
 		// A startup error (e.g. a failed bind) returns here without ctx being
@@ -449,10 +449,17 @@ func gracefulShutdown(serveCtx context.Context, httpServer *http.Server, sharedC
 // Requests that carry a session ID never call build. That holds only while the
 // handler stays stateful: a Stateless handler calls build for every POST that
 // passes those checks, with or without a session ID (mcp/streamable.go:437).
-func newMCPHandler(build func(*http.Request) *mcp.Server, logger *slog.Logger) http.Handler {
+//
+// A session that receives no POST for sessionTimeout is closed by the SDK, which
+// pauses the clock while a POST for the session is in flight and restarts it when
+// the last one finishes (mcp/streamable.go:98-134, :756-761). A GET stream does
+// not count as activity (:608-630). Zero disables expiry (:183-189). Closing a
+// session does not log out of Centreon or touch the gateway token cache.
+func newMCPHandler(build func(*http.Request) *mcp.Server, logger *slog.Logger, sessionTimeout time.Duration) http.Handler {
 	return mcp.NewStreamableHTTPHandler(build, &mcp.StreamableHTTPOptions{
 		Logger:              logger,
 		MaxRequestBodyBytes: maxRequestBodyBytes,
+		SessionTimeout:      sessionTimeout,
 	})
 }
 

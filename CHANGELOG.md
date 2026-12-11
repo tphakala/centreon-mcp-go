@@ -40,6 +40,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   token, and they list why a list can be empty. The template get tools say that
   templates expose no recipients. Template recipients are not available through
   the Centreon API. (#114)
+- HTTP transport: an MCP session that gets no POST request from its client for
+  30 minutes is now closed, so a session the client abandons without ending it
+  no longer stays open until the server restarts. Set `MCP_SESSION_TIMEOUT` to a
+  Go duration (for example `2h`) to change the limit, or `0` to keep idle
+  sessions open. An open GET event stream does not keep a session alive; a
+  client that sends a request on an expired session gets HTTP 404 and has to
+  initialize a new one. (#102)
 
 ### Fixed
 
