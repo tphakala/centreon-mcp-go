@@ -67,6 +67,9 @@ func TestToolHandlers_ErrorNeverEchoesCredential(t *testing.T) {
 		{"notification_policy_host_get", func() (*mcp.CallToolResult, any, error) {
 			return notificationPolicyHostGetHandler(client, log)(ctx, req, HostIDInput{HostID: 1})
 		}},
+		{"notification_policy_service_get", func() (*mcp.CallToolResult, any, error) {
+			return notificationPolicyServiceGetHandler(client, log)(ctx, req, HostServiceInput{HostID: 1, ServiceID: 1})
+		}},
 		{"host_get", func() (*mcp.CallToolResult, any, error) {
 			// The failing transport yields a *url.Error (not a 404), so the
 			// detail-error sink runs and no fallback is attempted.
