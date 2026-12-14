@@ -265,7 +265,9 @@ func errorResult(format string, args ...any) (res *mcp.CallToolResult, anyVal an
 
 // wrapLikePattern wraps s with SQL % wildcards for LIKE matching, unless a
 // wildcard is already present at that boundary. Centreon's LIKE escape
-// character is a backslash, so a trailing % counts as a wildcard only after an
+// character is a backslash (measured on Centreon 25.10.20 and 26.10.2 for
+// /configuration/commands and /monitoring/resources; other endpoints and
+// versions NOT MEASURED), so a trailing % counts as a wildcard only after an
 // even run of backslashes, and a trailing odd run gets one more backslash so it
 // cannot escape the appended %. centreon-go-client v2.5.0 checks the same
 // rule before sending a 26.10 name[lk] search (isWrappedLikePattern,
