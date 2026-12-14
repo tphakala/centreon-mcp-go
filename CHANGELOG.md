@@ -35,9 +35,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A `search`, or the `hostName` filter of
   `centreon_monitoring_resource_list`, that ends in a single backslash or in
   an escaped `\%` now matches names that contain that backslash or `%`
-  anywhere. The backslash used to escape the `%` wildcard the tool adds, so
-  the search matched the wrong names, and `centreon_command_list` refused it
-  on Centreon 26.10.
+  anywhere. The search used to end in an escaped `%` with no wildcard after
+  it, so it matched only names ending in a literal `%`, and
+  `centreon_command_list` refused it on Centreon 26.10.
 
 ## [2.1.0] - 2026-12-11
 
