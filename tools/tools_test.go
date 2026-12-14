@@ -1,9 +1,13 @@
 package tools
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	centreon "github.com/tphakala/centreon-go-client/v2"
 )
 
 func TestTextResult(t *testing.T) {
@@ -109,5 +113,43 @@ func TestBuildMonitoringListOptions_SetsLimitAndPage(t *testing.T) {
 	opts := buildMonitoringListOptions(in)
 	if len(opts) != 2 {
 		t.Errorf("expected 2 options (limit + page), got %d", len(opts))
+	}
+}
+
+// TestListTool_AcceptsIntegerArgsInFloatNotation pins that integer tool
+// arguments written as 2.0 or 1e1 reach the handler as integers. go-sdk v1.9.0
+// accepted them in schema validation and then failed to unmarshal them into the
+// int Page and Limit fields; v1.9.1 normalizes them.
+func TestListTool_AcceptsIntegerArgsInFloatNotation(t *testing.T) {
+	var gotPage, gotLimit string
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPage = r.URL.Query().Get("page")
+		gotLimit = r.URL.Query().Get("limit")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"result":[],"meta":{"page":2,"limit":10,"total":0}}`))
+	}))
+	defer fake.Close()
+
+	client, err := centreon.NewClient(fake.URL, centreon.WithAPIToken("t"))
+	if err != nil {
+		t.Fatalf("new client: %v", err)
+	}
+	ctx := t.Context()
+	cs := registerAllSession(t, ctx, client, false)
+
+	// json.RawMessage keeps the literals as written; a map[string]any would
+	// marshal float64(2) as 2.
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "centreon_host_list",
+		Arguments: json.RawMessage(`{"page":2.0,"limit":1e1}`),
+	})
+	if err != nil {
+		t.Fatalf("CallTool returned a protocol error: %v", err)
+	}
+	if res.IsError {
+		t.Fatalf("unexpected tool error: %s", textOf(t, res))
+	}
+	if gotPage != "2" || gotLimit != "10" {
+		t.Errorf("paging params: page=%q limit=%q, want 2/10", gotPage, gotLimit)
 	}
 }
