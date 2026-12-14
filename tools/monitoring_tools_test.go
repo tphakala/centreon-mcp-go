@@ -284,6 +284,16 @@ func TestWrapLikePattern(t *testing.T) {
 		{"%web", "%web%"},
 		{"web%", "%web%"},
 		{"", ""},
+		{"%", "%"},
+		// A trailing odd backslash run would escape the appended wildcard, so
+		// its last backslash is paired to make it literal.
+		{`a\`, `%a\\%`},
+		{`a\\\`, `%a\\\\%`},
+		// A % after an odd backslash run is a literal, not a wildcard.
+		{`a\%`, `%a\%%`},
+		// An even run is already literal backslashes.
+		{`a\\`, `%a\\%`},
+		{`a\\%`, `%a\\%`},
 	}
 	for _, tc := range cases {
 		if got := wrapLikePattern(tc.in); got != tc.want {

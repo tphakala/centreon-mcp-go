@@ -47,6 +47,8 @@ func Reason(err error) string {
 		return "request timed out"
 	case errors.Is(err, ErrCrossHostRedirect):
 		return "cross-host redirect refused"
+	case errors.Is(err, centreon.ErrUnsupportedListOption):
+		return "search or list option not supported by this Centreon version"
 	}
 
 	// Concrete upstream and network types first, so a *net.DNSError wrapped in a

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	centreon "github.com/tphakala/centreon-go-client/v2"
@@ -263,7 +264,10 @@ func errorResult(format string, args ...any) (res *mcp.CallToolResult, anyVal an
 }
 
 // wrapLikePattern wraps s with SQL % wildcards for LIKE matching, unless a
-// wildcard is already present at that boundary. An empty string is unchanged.
+// wildcard is already present at that boundary. Centreon's LIKE escape
+// character is a backslash, so a trailing % counts as a wildcard only after an
+// even run of backslashes, and a trailing odd run gets one more backslash so it
+// cannot escape the appended %. An empty string is unchanged.
 func wrapLikePattern(s string) string {
 	if s == "" {
 		return s
@@ -271,10 +275,18 @@ func wrapLikePattern(s string) string {
 	if s[0] != '%' {
 		s = "%" + s
 	}
-	if s[len(s)-1] != '%' {
-		s += "%"
+	if s[len(s)-1] == '%' && trailingBackslashes(s[:len(s)-1])%2 == 0 {
+		return s
 	}
-	return s
+	if trailingBackslashes(s)%2 == 1 {
+		s += `\`
+	}
+	return s + "%"
+}
+
+// trailingBackslashes counts the backslashes at the end of s.
+func trailingBackslashes(s string) int {
+	return len(s) - len(strings.TrimRight(s, `\`))
 }
 
 // pagingOptions returns the clamped limit and optional page options shared by the

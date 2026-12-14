@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Updated `centreon-go-client` to v2.5.0.
+- `centreon_command_list` supports Centreon 26.10 (name search and paging).
+  Its output gains `is_from_monitoring_connector`, `used_hosts_count`,
+  `used_host_templates_count`, `used_services_count`,
+  `used_service_templates_count`, `connector` and `comment`, which are null
+  when Centreon does not send them. On 26.10, `is_shell` and `is_locked` are
+  null and `type` stays a number. The first command list on each connection
+  reads `/platform/versions` once to detect the Centreon version.
+- On Centreon Cloud, host, service and template detail fields that Cloud
+  does not send are null instead of 0 or false.
+
+### Fixed
+
+- A `search` that ends in a backslash or in an escaped `\%` now matches that
+  text anywhere in the name. The trailing backslash used to escape the `%`
+  wildcard the tool adds, so the search matched the wrong names, and
+  `centreon_command_list` refused it on Centreon 26.10.
+
 ## [2.1.0] - 2026-12-11
 
 ### Added

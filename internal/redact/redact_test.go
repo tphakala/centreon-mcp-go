@@ -93,6 +93,11 @@ func TestReason(t *testing.T) {
 			"network error",
 		},
 		{
+			"unsupported list option",
+			fmt.Errorf("centreon: list commands: %w", fmt.Errorf("%w: commands: sort by %q", centreon.ErrUnsupportedListOption, "x")),
+			"search or list option not supported by this Centreon version",
+		},
+		{
 			"unknown fails closed",
 			errors.New(`Get "https://` + user + ":" + secret + `@x": boom`),
 			"request failed",
