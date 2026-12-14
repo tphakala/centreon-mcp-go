@@ -61,8 +61,8 @@ const maxActivationLookupPages = 10
 // through redact.Reason and never rendered.
 //
 // It reads the host's service list rather than Services.Get because the detail
-// payload of Centreon SaaS has no is_activated field (so the client would decode
-// false for every service), while both list presenters emit it; the list route
+// payload of Centreon SaaS has no is_activated field (so the client decodes it
+// as nil for every service), while both list presenters emit it; the list route
 // exists from Centreon 23.10 (Centreon develop 9165df98). It pages with
 // Services.List rather than Services.All so the request count is bounded even
 // when a page comes back empty while meta.total says more remain.
