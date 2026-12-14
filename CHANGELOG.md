@@ -15,19 +15,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `used_host_templates_count`, `used_services_count`,
   `used_service_templates_count`, `connector` and `comment`, which are null
   when Centreon does not send them. On 26.10, `is_shell` and `is_locked` are
-  null and `type` stays a number. The first command list on each connection
-  reads `/platform/versions` once to detect the Centreon version.
-- On Centreon Cloud, host, service and template detail fields that Cloud
-  does not send are null instead of 0 or false.
+  null and `type` stays a number. To detect the Centreon version, the
+  first command list on each Centreon client (one per process, or one per
+  gateway session) reads `/platform/versions`. The client reads it again after
+  a failed read, which also fails that command list, and after a response that
+  does not fit the version it detected.
+- On Centreon Cloud, the toggle and flag fields that Cloud does not send
+  (for example `active_check_enabled` and `is_activated`) are null instead of 0
+  or false in `centreon_host_get`, `centreon_service_get`,
+  `centreon_host_template_list`, `centreon_host_template_get`,
+  `centreon_service_template_list` and `centreon_service_template_get`.
+  `centreon_service_list` and `centreon_service_list_by_host` fill `hosts` on
+  Cloud from the `host` key Cloud sends.
 - CI pins golangci-lint v2.16.0. The `/health` handler logs a failed write
   at debug level instead of discarding the error.
 
 ### Fixed
 
-- A `search` that ends in a backslash or in an escaped `\%` now matches that
-  text anywhere in the name. The trailing backslash used to escape the `%`
-  wildcard the tool adds, so the search matched the wrong names, and
-  `centreon_command_list` refused it on Centreon 26.10.
+- A `search`, or the `hostName` filter of
+  `centreon_monitoring_resource_list`, that ends in a single backslash or in
+  an escaped `\%` now matches names that contain that backslash or `%`
+  anywhere. The backslash used to escape the `%` wildcard the tool adds, so
+  the search matched the wrong names, and `centreon_command_list` refused it
+  on Centreon 26.10.
 
 ## [2.1.0] - 2026-12-11
 
