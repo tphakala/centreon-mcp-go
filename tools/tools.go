@@ -267,7 +267,9 @@ func errorResult(format string, args ...any) (res *mcp.CallToolResult, anyVal an
 // wildcard is already present at that boundary. Centreon's LIKE escape
 // character is a backslash, so a trailing % counts as a wildcard only after an
 // even run of backslashes, and a trailing odd run gets one more backslash so it
-// cannot escape the appended %. An empty string is unchanged.
+// cannot escape the appended %. centreon-go-client v2.5.0 checks the same
+// rule before sending a 26.10 name[lk] search (isWrappedLikePattern,
+// apiplatform.go:211). An empty string is unchanged.
 func wrapLikePattern(s string) string {
 	if s == "" {
 		return s

@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -183,23 +182,20 @@ func TestTimePeriodDeleteHandlerFn_Error(t *testing.T) {
 // closing % is escaped. A search ending in a backslash or in \% must still
 // reach the commands endpoint as a %...% pattern.
 func TestCommandListHandler_TrailingBackslashSearchOn2610(t *testing.T) {
-	var mu sync.Mutex
-	var gotLk []string
+	var gotLk string
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/platform/versions"):
 			_, _ = w.Write([]byte(`{"web":{"version":"26.10.2","major":"26","minor":"10","fix":"2"},"modules":{},"widgets":{}}`))
 		case strings.HasSuffix(r.URL.Path, "/configuration/commands"):
-			mu.Lock()
-			gotLk = append(gotLk, r.URL.Query().Get("name[lk]"))
-			mu.Unlock()
+			gotLk = r.URL.Query().Get("name[lk]")
 			_, _ = w.Write([]byte(`{"member":[],"totalItems":0}`))
 		default:
 			http.NotFound(w, r)
 		}
 	}))
-	defer fake.Close()
+	t.Cleanup(fake.Close)
 
 	client, err := centreon.NewClient(fake.URL, centreon.WithAPIToken("t"))
 	if err != nil {
@@ -212,20 +208,13 @@ func TestCommandListHandler_TrailingBackslashSearchOn2610(t *testing.T) {
 		{`check\%`, `%check\%%`},
 	} {
 		t.Run(tc.search, func(t *testing.T) {
-			mu.Lock()
-			gotLk = nil
-			mu.Unlock()
+			gotLk = ""
 			res, _, err := handler(t.Context(), &mcp.CallToolRequest{}, ListInput{Search: tc.search})
-			if err != nil {
-				t.Fatalf("handler returned error: %v", err)
+			if err != nil || res.IsError {
+				t.Fatalf("handler: err=%v, result=%s", err, textOf(t, res))
 			}
-			if res.IsError {
-				t.Fatalf("unexpected tool error: %s", textOf(t, res))
-			}
-			mu.Lock()
-			defer mu.Unlock()
-			if len(gotLk) != 1 || gotLk[0] != tc.want {
-				t.Errorf("name[lk] sent = %q, want [%q]", gotLk, tc.want)
+			if gotLk != tc.want {
+				t.Errorf("name[lk] sent = %q, want %q", gotLk, tc.want)
 			}
 		})
 	}
