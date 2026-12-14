@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -17,10 +16,10 @@ import (
 func TestDoctorReport_HealthyTokenMode(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc(credentialProbeRoute, func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{})
+		writeJSON(t, w, map[string]any{})
 	})
 	mux.HandleFunc("GET /centreon/api/latest/platform/versions", func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		writeJSON(t, w, map[string]any{
 			"web": map[string]any{
 				"version": "24.10.3",
 				"major":   "24",
@@ -70,7 +69,7 @@ func TestDoctorReport_HealthyPasswordMode(t *testing.T) {
 	var logoutCalled atomic.Bool
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /centreon/api/latest/login", func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		writeJSON(t, w, map[string]any{
 			"security": map[string]any{
 				"token": "tok-1",
 			},
@@ -81,7 +80,7 @@ func TestDoctorReport_HealthyPasswordMode(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	})
 	mux.HandleFunc("GET /centreon/api/latest/platform/versions", func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		writeJSON(t, w, map[string]any{
 			"web": map[string]any{
 				"version": "24.10.3",
 				"major":   "24",
@@ -125,7 +124,7 @@ func runBadCredentialsTest(t *testing.T, statusCode int, useToken bool) {
 	if useToken {
 		mux.HandleFunc(credentialProbeRoute, func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(statusCode)
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			writeJSON(t, w, map[string]any{
 				"code":    statusCode,
 				"message": "auth error",
 			})
@@ -133,7 +132,7 @@ func runBadCredentialsTest(t *testing.T, statusCode int, useToken bool) {
 	} else {
 		mux.HandleFunc("POST /centreon/api/latest/login", func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(statusCode)
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			writeJSON(t, w, map[string]any{
 				"code":    statusCode,
 				"message": "auth error",
 			})
@@ -252,11 +251,11 @@ func TestDoctorReport_Unreachable(t *testing.T) {
 func TestDoctorReport_VersionUnavailableStaysHealthy(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc(credentialProbeRoute, func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{})
+		writeJSON(t, w, map[string]any{})
 	})
 	mux.HandleFunc("GET /centreon/api/latest/platform/versions", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		writeJSON(t, w, map[string]any{
 			"code":    404,
 			"message": "not found",
 		})
@@ -366,10 +365,10 @@ func TestRunDoctor_TokenFromFileHealthy(t *testing.T) {
 		if got := r.Header.Get("X-AUTH-TOKEN"); got != "tok" {
 			t.Errorf("expected X-AUTH-TOKEN 'tok', got %q", got)
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{})
+		writeJSON(t, w, map[string]any{})
 	})
 	mux.HandleFunc("GET /centreon/api/latest/platform/versions", func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		writeJSON(t, w, map[string]any{
 			"web": map[string]any{
 				"version": "24.10.3",
 				"major":   "24",

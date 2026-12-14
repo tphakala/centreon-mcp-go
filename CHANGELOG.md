@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reads `/platform/versions` once to detect the Centreon version.
 - On Centreon Cloud, host, service and template detail fields that Cloud
   does not send are null instead of 0 or false.
+- CI pins golangci-lint v2.16.0. The `/health` handler logs a failed write
+  at debug level instead of discarding the error.
 
 ### Fixed
 

@@ -25,6 +25,15 @@ import (
 // centreon_connection_test read.
 const credentialProbeRoute = "GET /centreon/api/latest/users/acl/actions"
 
+// writeJSON encodes v as a fake Centreon response and reports an encode
+// error through t.
+func writeJSON(t *testing.T, w http.ResponseWriter, v any) {
+	t.Helper()
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		t.Errorf("encode fake response: %v", err)
+	}
+}
+
 func TestHostAllowed(t *testing.T) {
 	t.Parallel()
 
@@ -70,7 +79,7 @@ func TestGatewayServer_HostAllowlist(t *testing.T) {
 	// (loopback http, hence AllowHTTP) host and clear token validation.
 	mux := http.NewServeMux()
 	mux.HandleFunc(credentialProbeRoute, func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{})
+		writeJSON(t, w, map[string]any{})
 	})
 	fake := httptest.NewServer(mux)
 	defer fake.Close()
@@ -332,7 +341,7 @@ func TestGatewayServer_ValidatesTokenBeforeBuild(t *testing.T) {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{})
+		writeJSON(t, w, map[string]any{})
 	})
 	fake := httptest.NewServer(mux)
 	defer fake.Close()
@@ -393,7 +402,7 @@ func TestGatewayServer_CachesTokenValidation(t *testing.T) {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{})
+		writeJSON(t, w, map[string]any{})
 	})
 	fake := httptest.NewServer(mux)
 	defer fake.Close()
@@ -673,7 +682,7 @@ func TestRunHTTP_GatewayLogsOutCachedSessionsOnShutdown(t *testing.T) {
 	fakeMux := http.NewServeMux()
 	fakeMux.HandleFunc("POST /centreon/api/latest/login", func(w http.ResponseWriter, _ *http.Request) {
 		n := logins.Add(1)
-		_ = json.NewEncoder(w).Encode(map[string]any{"security": map[string]any{"token": fmt.Sprintf("tok-%d", n)}})
+		writeJSON(t, w, map[string]any{"security": map[string]any{"token": fmt.Sprintf("tok-%d", n)}})
 	})
 	fakeMux.HandleFunc("GET /centreon/api/latest/logout", func(w http.ResponseWriter, r *http.Request) {
 		logouts.Add(1)
@@ -744,7 +753,7 @@ func TestRunHTTP_LogsOutEnvClientOnBindError(t *testing.T) {
 	var logouts atomic.Int32
 	fakeMux := http.NewServeMux()
 	fakeMux.HandleFunc("POST /centreon/api/latest/login", func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{"security": map[string]any{"token": "tok-env"}})
+		writeJSON(t, w, map[string]any{"security": map[string]any{"token": "tok-env"}})
 	})
 	fakeMux.HandleFunc("GET /centreon/api/latest/logout", func(w http.ResponseWriter, _ *http.Request) {
 		logouts.Add(1)
@@ -874,10 +883,10 @@ func TestGatewayServer_TokenCachePinsPassword(t *testing.T) {
 		}
 		if body.Security.Credentials.Password != goodPass {
 			w.WriteHeader(http.StatusUnauthorized)
-			_ = json.NewEncoder(w).Encode(map[string]any{"code": 1, "message": "bad credentials"})
+			writeJSON(t, w, map[string]any{"code": 1, "message": "bad credentials"})
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"security": map[string]any{"token": "tok-123"}})
+		writeJSON(t, w, map[string]any{"security": map[string]any{"token": "tok-123"}})
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
@@ -950,7 +959,7 @@ func TestGatewayServer_ToolResponseReportsRedactedHost(t *testing.T) {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc(credentialProbeRoute, func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{})
+		writeJSON(t, w, map[string]any{})
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
@@ -1350,7 +1359,7 @@ func TestRunHTTP_EnvToolResponseReportsRedactedHost(t *testing.T) {
 
 	fakeMux := http.NewServeMux()
 	fakeMux.HandleFunc(credentialProbeRoute, func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{})
+		writeJSON(t, w, map[string]any{})
 	})
 	fake := httptest.NewServer(fakeMux)
 	defer fake.Close()
@@ -1424,7 +1433,7 @@ func TestRunStdio_ToolResponseReportsRedactedHost(t *testing.T) {
 
 	fakeMux := http.NewServeMux()
 	fakeMux.HandleFunc(credentialProbeRoute, func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{})
+		writeJSON(t, w, map[string]any{})
 	})
 	fake := httptest.NewServer(fakeMux)
 	defer fake.Close()
@@ -1476,7 +1485,7 @@ func TestRunStdio_TokenPreflightRejectsBadToken(t *testing.T) {
 	fakeMux := http.NewServeMux()
 	fakeMux.HandleFunc(credentialProbeRoute, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		writeJSON(t, w, map[string]any{
 			"code":    401,
 			"message": "invalid token",
 		})
@@ -1512,7 +1521,7 @@ func TestRunStdio_TokenPreflightSuccessProceeds(t *testing.T) {
 	fakeMux := http.NewServeMux()
 	fakeMux.HandleFunc(credentialProbeRoute, func(w http.ResponseWriter, _ *http.Request) {
 		probeHits.Add(1)
-		_ = json.NewEncoder(w).Encode(map[string]any{})
+		writeJSON(t, w, map[string]any{})
 	})
 	fake := httptest.NewServer(fakeMux)
 	defer fake.Close()
@@ -1591,10 +1600,10 @@ func TestRunStdio_LogoutOnReturnOnlyInPasswordMode(t *testing.T) {
 			var logouts atomic.Int32
 			fakeMux := http.NewServeMux()
 			fakeMux.HandleFunc("POST /centreon/api/latest/login", func(w http.ResponseWriter, _ *http.Request) {
-				_ = json.NewEncoder(w).Encode(map[string]any{"security": map[string]any{"token": "tok-session"}})
+				writeJSON(t, w, map[string]any{"security": map[string]any{"token": "tok-session"}})
 			})
 			fakeMux.HandleFunc(credentialProbeRoute, func(w http.ResponseWriter, _ *http.Request) {
-				_ = json.NewEncoder(w).Encode(map[string]any{})
+				writeJSON(t, w, map[string]any{})
 			})
 			fakeMux.HandleFunc("GET /centreon/api/latest/logout", func(w http.ResponseWriter, _ *http.Request) {
 				logouts.Add(1)
@@ -1646,11 +1655,11 @@ func TestCheckCredentials_UsesACLActions(t *testing.T) {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{})
+		writeJSON(t, w, map[string]any{})
 	})
 	mux.HandleFunc("GET /centreon/api/latest/monitoring/hosts/status", func(w http.ResponseWriter, _ *http.Request) {
 		t.Error("checkCredentials read the host status aggregate")
-		_ = json.NewEncoder(w).Encode(map[string]any{})
+		writeJSON(t, w, map[string]any{})
 	})
 	fake := httptest.NewServer(mux)
 	defer fake.Close()
@@ -1683,7 +1692,7 @@ func TestRunHTTP_EnvTokenPreflightRejectsBadToken(t *testing.T) {
 	fakeMux := http.NewServeMux()
 	fakeMux.HandleFunc(credentialProbeRoute, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		writeJSON(t, w, map[string]any{
 			"code":    401,
 			"message": "invalid token",
 		})
@@ -1723,11 +1732,11 @@ func TestRunHTTP_GatewayModeSkipsStartupPreflight(t *testing.T) {
 	fakeMux := http.NewServeMux()
 	fakeMux.HandleFunc(credentialProbeRoute, func(w http.ResponseWriter, _ *http.Request) {
 		probeHits.Add(1)
-		_ = json.NewEncoder(w).Encode(map[string]any{})
+		writeJSON(t, w, map[string]any{})
 	})
 	fakeMux.HandleFunc("POST /centreon/api/latest/login", func(w http.ResponseWriter, _ *http.Request) {
 		n := logins.Add(1)
-		_ = json.NewEncoder(w).Encode(map[string]any{"security": map[string]any{"token": fmt.Sprintf("tok-%d", n)}})
+		writeJSON(t, w, map[string]any{"security": map[string]any{"token": fmt.Sprintf("tok-%d", n)}})
 	})
 	fake := httptest.NewServer(fakeMux)
 	defer fake.Close()
@@ -1889,7 +1898,7 @@ func newMCPTestServer(t *testing.T, sessionTimeout time.Duration) mcpTestServer 
 	logger := slog.New(slog.DiscardHandler)
 	fakeMux := http.NewServeMux()
 	fakeMux.HandleFunc(credentialProbeRoute, func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{})
+		writeJSON(t, w, map[string]any{})
 	})
 	fake := httptest.NewServer(fakeMux)
 	t.Cleanup(fake.Close)
@@ -2305,13 +2314,13 @@ func TestRunHTTP_GatewaySessionBuildsOnce(t *testing.T) {
 	fakeMux := http.NewServeMux()
 	fakeMux.HandleFunc("POST /centreon/api/latest/login", func(w http.ResponseWriter, _ *http.Request) {
 		n := logins.Add(1)
-		_ = json.NewEncoder(w).Encode(map[string]any{"security": map[string]any{"token": fmt.Sprintf("tok-%d", n)}})
+		writeJSON(t, w, map[string]any{"security": map[string]any{"token": fmt.Sprintf("tok-%d", n)}})
 	})
 	fakeMux.HandleFunc("GET /centreon/api/latest/logout", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
 	fakeMux.HandleFunc(credentialProbeRoute, func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{})
+		writeJSON(t, w, map[string]any{})
 	})
 	fake := httptest.NewServer(fakeMux)
 	defer fake.Close()
