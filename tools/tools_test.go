@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
-	"sync"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -123,14 +121,10 @@ func TestBuildMonitoringListOptions_SetsLimitAndPage(t *testing.T) {
 // accepted them in schema validation and then failed to unmarshal them into the
 // int Page and Limit fields; v1.9.1 normalizes them.
 func TestListTool_AcceptsIntegerArgsInFloatNotation(t *testing.T) {
-	var (
-		mu    sync.Mutex
-		query url.Values
-	)
+	var gotPage, gotLimit string
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		query = r.URL.Query()
-		mu.Unlock()
+		gotPage = r.URL.Query().Get("page")
+		gotLimit = r.URL.Query().Get("limit")
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"result":[],"meta":{"page":2,"limit":10,"total":0}}`))
 	}))
@@ -155,12 +149,7 @@ func TestListTool_AcceptsIntegerArgsInFloatNotation(t *testing.T) {
 	if res.IsError {
 		t.Fatalf("unexpected tool error: %s", textOf(t, res))
 	}
-	mu.Lock()
-	defer mu.Unlock()
-	if got := query.Get("page"); got != "2" {
-		t.Errorf("page query = %q, want 2", got)
-	}
-	if got := query.Get("limit"); got != "10" {
-		t.Errorf("limit query = %q, want 10", got)
+	if gotPage != "2" || gotLimit != "10" {
+		t.Errorf("paging params: page=%q limit=%q, want 2/10", gotPage, gotLimit)
 	}
 }
