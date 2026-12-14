@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Updated `centreon-go-client` to v2.5.0.
+- The MCP Go SDK is updated to v1.9.1, along with the indirect
+  `github.com/google/jsonschema-go`, `golang.org/x/sys` and
+  `golang.org/x/tools` modules.
 - `centreon_command_list` supports Centreon 26.10 (name search and paging).
   Its output gains `is_from_monitoring_connector`, `used_hosts_count`,
   `used_host_templates_count`, `used_services_count`,
@@ -32,6 +35,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An integer tool argument written in fractional or exponent form, such as
+  `"page": 2.0` or `"limit": 1e1`, works again. Since v2.0.0 such a call
+  failed with a JSON unmarshal error.
 - A `search`, or the `hostName` filter of
   `centreon_monitoring_resource_list`, that ends in a single backslash or in
   an escaped `\%` now matches names that contain that backslash or `%`

@@ -1,9 +1,15 @@
 package tools
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"sync"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	centreon "github.com/tphakala/centreon-go-client/v2"
 )
 
 func TestTextResult(t *testing.T) {
@@ -109,5 +115,52 @@ func TestBuildMonitoringListOptions_SetsLimitAndPage(t *testing.T) {
 	opts := buildMonitoringListOptions(in)
 	if len(opts) != 2 {
 		t.Errorf("expected 2 options (limit + page), got %d", len(opts))
+	}
+}
+
+// TestListTool_AcceptsIntegerArgsInFloatNotation pins that integer tool
+// arguments written as 2.0 or 1e1 reach the handler as integers. go-sdk v1.9.0
+// accepted them in schema validation and then failed to unmarshal them into the
+// int Page and Limit fields; v1.9.1 normalizes them.
+func TestListTool_AcceptsIntegerArgsInFloatNotation(t *testing.T) {
+	var (
+		mu    sync.Mutex
+		query url.Values
+	)
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		query = r.URL.Query()
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"result":[],"meta":{"page":2,"limit":10,"total":0}}`))
+	}))
+	defer fake.Close()
+
+	client, err := centreon.NewClient(fake.URL, centreon.WithAPIToken("t"))
+	if err != nil {
+		t.Fatalf("new client: %v", err)
+	}
+	ctx := t.Context()
+	cs := registerAllSession(t, ctx, client, false)
+
+	// json.RawMessage keeps the literals as written; a map[string]any would
+	// marshal float64(2) as 2.
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "centreon_host_list",
+		Arguments: json.RawMessage(`{"page":2.0,"limit":1e1}`),
+	})
+	if err != nil {
+		t.Fatalf("CallTool returned a protocol error: %v", err)
+	}
+	if res.IsError {
+		t.Fatalf("unexpected tool error: %s", textOf(t, res))
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if got := query.Get("page"); got != "2" {
+		t.Errorf("page query = %q, want 2", got)
+	}
+	if got := query.Get("limit"); got != "10" {
+		t.Errorf("limit query = %q, want 10", got)
 	}
 }
