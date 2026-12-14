@@ -368,12 +368,14 @@ func runHTTP(ctx context.Context, cfg *Config, logger *slog.Logger, httpClient *
 	mux.Handle("/mcp", mcpHandler)
 	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]string{
+		if err := json.NewEncoder(w).Encode(map[string]string{
 			"status":    "ok",
 			"transport": transportHTTP,
 			"authMode":  cfg.AuthMode,
 			"version":   version,
-		})
+		}); err != nil {
+			logger.Debug("health response not written", "error", redact.Reason(err))
+		}
 	})
 
 	addr := net.JoinHostPort(cfg.HTTPHost, strconv.Itoa(cfg.HTTPPort))

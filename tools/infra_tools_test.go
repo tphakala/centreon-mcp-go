@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -171,5 +174,48 @@ func TestTimePeriodDeleteHandlerFn_Error(t *testing.T) {
 	}
 	if !res.IsError {
 		t.Error("expected error result")
+	}
+}
+
+// TestCommandListHandler_TrailingBackslashSearchOn2610 runs the real client
+// against a fake Centreon 26.10, where the client refuses a name pattern whose
+// closing % is escaped. A search ending in a backslash or in \% must still
+// reach the commands endpoint as a %...% pattern.
+func TestCommandListHandler_TrailingBackslashSearchOn2610(t *testing.T) {
+	var gotLk string
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/platform/versions"):
+			_, _ = w.Write([]byte(`{"web":{"version":"26.10.2","major":"26","minor":"10","fix":"2"},"modules":{},"widgets":{}}`))
+		case strings.HasSuffix(r.URL.Path, "/configuration/commands"):
+			gotLk = r.URL.Query().Get("name[lk]")
+			_, _ = w.Write([]byte(`{"member":[],"totalItems":0}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(fake.Close)
+
+	client, err := centreon.NewClient(fake.URL, centreon.WithAPIToken("t"))
+	if err != nil {
+		t.Fatalf("new client: %v", err)
+	}
+	handler := commandListHandler(client, testLogger(t))
+
+	for _, tc := range []struct{ search, want string }{
+		{`check\`, `%check\\%`},
+		{`check\%`, `%check\%%`},
+	} {
+		t.Run(tc.search, func(t *testing.T) {
+			gotLk = ""
+			res, _, err := handler(t.Context(), &mcp.CallToolRequest{}, ListInput{Search: tc.search})
+			if err != nil || res.IsError {
+				t.Fatalf("handler: err=%v, result=%s", err, textOf(t, res))
+			}
+			if gotLk != tc.want {
+				t.Errorf("name[lk] sent = %q, want %q", gotLk, tc.want)
+			}
+		})
 	}
 }
