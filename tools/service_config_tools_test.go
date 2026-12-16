@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -492,6 +493,7 @@ type serviceUpdateCase struct {
 	wantUpdate bool
 	wantError  bool
 	wantText   string
+	check      func(t *testing.T, req *centreon.UpdateServiceRequest)
 }
 
 func runServiceUpdateCase(t *testing.T, tc *serviceUpdateCase) {
@@ -509,6 +511,9 @@ func runServiceUpdateCase(t *testing.T, tc *serviceUpdateCase) {
 		updates++
 		if req.Macros != nil {
 			t.Errorf("Macros = %+v, want nil", req.Macros)
+		}
+		if tc.check != nil {
+			tc.check(t, req)
 		}
 		return nil
 	}
@@ -553,6 +558,19 @@ func TestServiceUpdateHandlerFn_NoPatchCases(t *testing.T) {
 			wantGet:    true,
 			wantUpdate: true,
 			wantText:   "Updated service 9",
+		},
+		{
+			name:       "an unchanged macro edit still sends the service template",
+			in:         UpdateServiceInput{ID: 9, ServiceTemplateID: new(42), SetMacros: []SetMacroInput{{Name: "A", Value: new("1")}}},
+			wantGet:    true,
+			wantUpdate: true,
+			wantText:   "Updated service 9",
+			check: func(t *testing.T, req *centreon.UpdateServiceRequest) {
+				t.Helper()
+				if req.ServiceTemplateID == nil || *req.ServiceTemplateID != 42 {
+					t.Errorf("ServiceTemplateID = %v, want 42 to be sent", req.ServiceTemplateID)
+				}
+			},
 		},
 		{
 			name:       "comment only does not read",
@@ -617,5 +635,63 @@ func TestServiceUpdateHandler_RemovingLastMacroSendsEmptyArray(t *testing.T) {
 	}
 	if got := string(w.patchBody["macros"]); got != "[]" {
 		t.Errorf("PATCH macros = %s, want []", got)
+	}
+}
+
+// serviceTemplateIDWire sends in through the real handler and client for service
+// 9 and returns the result and what the fake Centreon saw.
+func serviceTemplateIDWire(t *testing.T, in *UpdateServiceInput) (*mcp.CallToolResult, *macroWire) {
+	t.Helper()
+	client, w := newMacroWireClient(t, "/configuration/services/9", macroWireServiceDetail)
+	res, _, err := serviceUpdateHandler(client, testLogger(t))(t.Context(), &mcp.CallToolRequest{}, *in)
+	if err != nil {
+		t.Fatalf("handler returned error: %v", err)
+	}
+	if w.getCalls != 0 {
+		t.Errorf("GET calls = %d, want 0", w.getCalls)
+	}
+	return res, w
+}
+
+// TestServiceUpdateHandler_ServiceTemplateIDOnTheWire pins service_template_id:
+// sent when set and absent when omitted.
+func TestServiceUpdateHandler_ServiceTemplateIDOnTheWire(t *testing.T) {
+	tests := []struct {
+		name string
+		in   UpdateServiceInput
+		want string // raw service_template_id, "" when the key must be absent
+	}{
+		{"set is sent", UpdateServiceInput{ID: 9, ServiceTemplateID: new(42)}, "42"},
+		{"omitted sends no key", UpdateServiceInput{ID: 9, Name: new("n")}, ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			res, w := serviceTemplateIDWire(t, &tc.in)
+			if res.IsError {
+				t.Fatalf("unexpected tool error: %s", textOf(t, res))
+			}
+			got, present := w.patchBody["service_template_id"]
+			if w.patchCalls != 1 || present != (tc.want != "") || string(got) != tc.want {
+				t.Errorf("PATCH calls = %d, service_template_id = %q (present %v), want %q", w.patchCalls, got, present, tc.want)
+			}
+		})
+	}
+}
+
+// TestServiceUpdateHandler_RefusesNonPositiveServiceTemplateID checks that 0 and a
+// negative ID are refused before any request: 0 would otherwise reach Centreon
+// and fail as a missing template. The macro edit makes a check placed after the
+// macro read visible as a GET, which serviceTemplateIDWire rejects.
+func TestServiceUpdateHandler_RefusesNonPositiveServiceTemplateID(t *testing.T) {
+	for _, id := range []int{0, -3} {
+		t.Run(strconv.Itoa(id), func(t *testing.T) {
+			res, w := serviceTemplateIDWire(t, &UpdateServiceInput{ID: 9, ServiceTemplateID: &id, RemoveMacros: []string{"A"}})
+			if !res.IsError || !strings.Contains(textOf(t, res), "positive") {
+				t.Errorf("result = %q (IsError %v), want an error containing \"positive\"", textOf(t, res), res.IsError)
+			}
+			if w.patchCalls != 0 {
+				t.Errorf("PATCH calls = %d, want 0", w.patchCalls)
+			}
+		})
 	}
 }

@@ -128,6 +128,11 @@ func TestToolHandlers_ErrorNeverEchoesCredential(t *testing.T) {
 			name := "renamed"
 			return userUpdateHandler(client, log)(ctx, req, UpdateUserInput{ID: 1, Name: &name})
 		}},
+		{"command_create", func() (*mcp.CallToolResult, any, error) {
+			// The version probe inside Commands.Create fails first, so this covers
+			// the error path of the create call, not the POST.
+			return commandCreateHandler(client, log)(ctx, req, CreateCommandInput{Name: "c", Type: "check", CommandLine: "x"})
+		}},
 	}
 
 	for _, tc := range cases {

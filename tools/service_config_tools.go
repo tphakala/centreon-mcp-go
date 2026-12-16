@@ -37,7 +37,7 @@ func RegisterServiceConfigTools(s *Registrar, client *centreon.Client, logger *s
 
 	addTool(s, &mcp.Tool{
 		Name:        "centreon_service_update",
-		Description: "Modify selected fields of an existing service configuration identified by its id, such as name, comment, check command, check intervals, active-check mode, or activation, leaving unspecified fields unchanged, and add, change, or remove its custom macros with setMacros and removeMacros. Use this to adjust a service already created with centreon_service_create; to add a new one use that tool and to remove one use centreon_service_delete. This is a partial update saved to configuration only, taking effect after centreon_poller_apply pushes it to the pollers. Macro edits are merged into the macros defined directly on the service, so untouched macros and stored passwords are kept: setMacros matches names case-insensitively and needs a value only for a new macro or a new password, and removeMacros ignores a name that is not a direct macro (it may be inherited from a template). Centreon does not keep a direct macro whose value and password flag equal the inherited one, nor a non-password direct macro with an empty value that the check command defines, and removing a direct macro makes the inherited value, if any, effective. Macro edits first read the service and then write its full macro set, so a concurrent edit made between the read and the write can be overwritten, and they need the per-service detail route, which the other fields do not. Writes to Centreon.",
+		Description: "Modify selected fields of an existing service configuration identified by its id, such as name, comment, check command, check intervals, active-check mode, or activation, leaving unspecified fields unchanged, and add, change, or remove its custom macros with setMacros and removeMacros. serviceTemplateID moves the service onto another service template (find IDs with centreon_service_template_list); it cannot remove the template. Use this to adjust a service already created with centreon_service_create; to add a new one use that tool and to remove one use centreon_service_delete. This is a partial update saved to configuration only, taking effect after centreon_poller_apply pushes it to the pollers. Macro edits are merged into the macros defined directly on the service, so untouched macros and stored passwords are kept: setMacros matches names case-insensitively and needs a value only for a new macro or a new password, and removeMacros ignores a name that is not a direct macro (it may be inherited from a template). Centreon does not keep a direct macro whose value and password flag equal the inherited one, nor a non-password direct macro with an empty value that the check command defines, and removing a direct macro makes the inherited value, if any, effective. Macro edits first read the service and then write its full macro set, so a concurrent edit made between the read and the write can be overwritten, and they need the per-service detail route, which the other fields do not. Writes to Centreon.",
 		Annotations: updateTool("Update service"),
 	}, serviceUpdateHandler(client, logger))
 
@@ -149,6 +149,7 @@ type UpdateServiceInput struct {
 	ActiveCheckEnabled  *int    `json:"activeCheckEnabled,omitempty"    jsonschema:"Active check toggle (0=default, 1=enabled, 2=disabled)"`
 	IsActivated         *bool   `json:"isActivated,omitempty"           jsonschema:"Whether the service is activated"`
 	Comment             *string `json:"comment,omitempty"               jsonschema:"Service comment"`
+	ServiceTemplateID   *int    `json:"serviceTemplateID,omitempty"     jsonschema:"Service template ID to move the service onto, replacing its current template. Must be positive; detaching a service from its template is not supported. Omit to keep the current template"`
 
 	SetMacros    []SetMacroInput `json:"setMacros,omitempty"    jsonschema:"Macros to add or change on the service. Names match case-insensitively. A value is needed only for a new macro or a new password; omit it to keep what is stored"`
 	RemoveMacros []string        `json:"removeMacros,omitempty" jsonschema:"Names of macros defined directly on the service to remove, matched case-insensitively. A name that is not a direct macro is ignored"`
@@ -304,8 +305,9 @@ func serviceCreateHandler(client *centreon.Client, logger *slog.Logger) func(ctx
 // serviceUpdateRouteMsg is the fixed reason when a macro edit cannot read the service.
 const serviceUpdateRouteMsg = "editing macros requires a Centreon version with GET /configuration/services/{id}; nothing was changed"
 
-// buildUpdateServiceRequest maps the scalar input fields to the client request. It
-// never sets Macros: that is the merge's decision.
+// buildUpdateServiceRequest maps the scalar input fields, including the service
+// template ID, to the client request. It never sets Macros: that is the merge's
+// decision.
 func buildUpdateServiceRequest(in *UpdateServiceInput) centreon.UpdateServiceRequest {
 	return centreon.UpdateServiceRequest{
 		Name:                in.Name,
@@ -316,12 +318,14 @@ func buildUpdateServiceRequest(in *UpdateServiceInput) centreon.UpdateServiceReq
 		RetryCheckInterval:  in.RetryCheckInterval,
 		ActiveCheckEnabled:  in.ActiveCheckEnabled,
 		IsActivated:         in.IsActivated,
+		ServiceTemplateID:   in.ServiceTemplateID,
 	}
 }
 
 // serviceUpdateHandlerFn implements centreon_service_update with the same macro
 // flow as hostUpdateHandlerFn: read the direct macros, merge, send the full list
-// only when it changed, and write nothing when the read or the merge fails.
+// only when it changed, and write nothing when the read or the merge fails. A
+// serviceTemplateID that is not positive is refused before any read or write.
 // getDetail and update are injected for testing.
 func serviceUpdateHandlerFn(
 	getDetail func(context.Context, int) (*centreon.ServiceDetail, error),
@@ -331,6 +335,11 @@ func serviceUpdateHandlerFn(
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in UpdateServiceInput) (*mcp.CallToolResult, any, error) {
 		ctx = centreon.WithToolName(ctx, "centreon_service_update")
 		logger.Info("centreon_service_update", "id", in.ID, "setMacros", len(in.SetMacros), "removeMacros", len(in.RemoveMacros))
+		if in.ServiceTemplateID != nil && *in.ServiceTemplateID <= 0 {
+			logger.Error("failed: centreon_service_update", "error", "non-positive serviceTemplateID", "id", in.ID)
+			res, anyVal := errorResult("failed to update service %d: serviceTemplateID must be a positive service template ID; detaching a service from its template is not supported", in.ID)
+			return res, anyVal, nil
+		}
 		req := buildUpdateServiceRequest(&in)
 		edit := macroEditCall{tool: "centreon_service_update", kind: "service", id: in.ID, routeMsg: serviceUpdateRouteMsg, set: in.SetMacros, remove: in.RemoveMacros}
 		plan, fail := edit.run(ctx, logger, func(ctx context.Context) ([]centreon.Macro, error) {

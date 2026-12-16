@@ -3,6 +3,8 @@ package tools
 import (
 	"context"
 	"log/slog"
+	"net/http"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	centreon "github.com/tphakala/centreon-go-client/v2"
@@ -19,9 +21,15 @@ func RegisterInfraTools(s *Registrar, client *centreon.Client, logger *slog.Logg
 
 	addTool(s, &mcp.Tool{
 		Name:        "centreon_command_list",
-		Description: "Retrieve the command definitions (checks, notifications, and other plugin invocations) that hosts and services reference to run their monitoring plugins. Use this to find command names and IDs when configuring monitoring; unlike centreon_server_list (pollers) or centreon_time_period_list (schedules), these are the executable command templates. Supports name search and pagination (page 1, limit 30, max 100). Read-only.",
+		Description: "Retrieve the command definitions (checks, notifications, and other plugin invocations) that hosts and services reference to run their monitoring plugins. Use this to find command names and IDs when configuring monitoring; to add one use centreon_command_create; unlike centreon_server_list (pollers) or centreon_time_period_list (schedules), these are the executable command templates. Supports name search and pagination (page 1, limit 30, max 100). Read-only.",
 		Annotations: readOnlyTool("List commands"),
 	}, commandListHandler(client, logger))
+
+	addTool(s, &mcp.Tool{
+		Name:        "centreon_command_create",
+		Description: "Define a new command, the plugin invocation that hosts, services and their templates run as a check or that Centreon runs for notifications, from a name, a type, and a command line, and return its numeric ID. Use this to add the check command for a new or updated template before pointing the template at it; to find existing commands use centreon_command_list. type is check, notification, miscellaneous, or discovery (centreon_command_list shows them as 2, 1, 3 and 4). This server cannot change or delete a command afterwards, so check the name and command line first; a name that already exists fails with HTTP 409. The command stays configuration-only until pushed live with centreon_poller_apply. Writes to Centreon.",
+		Annotations: createTool("Create command"),
+	}, commandCreateHandler(client, logger))
 
 	addTool(s, &mcp.Tool{
 		Name:        "centreon_time_period_list",
@@ -246,4 +254,69 @@ func timePeriodDeleteHandlerFn(
 
 func timePeriodDeleteHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
 	return timePeriodDeleteHandlerFn(client.TimePeriods.Delete, logger)
+}
+
+// CreateCommandInput is the input for the centreon_command_create tool.
+type CreateCommandInput struct {
+	Name        string `json:"name"              jsonschema:"Command name"`
+	Type        string `json:"type"              jsonschema:"Command type: check, notification, miscellaneous, or discovery"`
+	CommandLine string `json:"commandLine"       jsonschema:"Command line, for example $USER1$/check_nrpe -H $HOSTADDRESS$ -c $ARG1$"`
+	IsShell     bool   `json:"isShell,omitempty" jsonschema:"Run the command through a shell (default false)"`
+}
+
+// parseCommandType maps a command type name to the client constant. The match
+// ignores case and surrounding spaces. Unknown names return false so the handler
+// can refuse before any request: the client sends CommandTypeUnknown (0) as is on
+// Centreon 25.10 (client commands.go:219-223 at v2.5.0 rejects it only on 26.10).
+func parseCommandType(s string) (centreon.CommandType, bool) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "check":
+		return centreon.CommandTypeCheck, true
+	case "notification":
+		return centreon.CommandTypeNotification, true
+	case "miscellaneous":
+		return centreon.CommandTypeMiscellaneous, true
+	case "discovery":
+		return centreon.CommandTypeDiscovery, true
+	}
+	return centreon.CommandTypeUnknown, false
+}
+
+// commandCreateHandlerFn implements centreon_command_create. The command line is
+// never logged because it can carry credentials. create is injected for testing.
+func commandCreateHandlerFn(
+	create func(context.Context, centreon.CreateCommandRequest) (*centreon.Command, error),
+	logger *slog.Logger,
+) func(ctx context.Context, req *mcp.CallToolRequest, in CreateCommandInput) (*mcp.CallToolResult, any, error) {
+	return func(ctx context.Context, _ *mcp.CallToolRequest, in CreateCommandInput) (*mcp.CallToolResult, any, error) {
+		ctx = centreon.WithToolName(ctx, "centreon_command_create")
+		logger.Info("centreon_command_create", "name", in.Name, "type", in.Type)
+		cmdType, ok := parseCommandType(in.Type)
+		if !ok {
+			logger.Error("failed: centreon_command_create", "error", "unknown command type", "name", in.Name)
+			res, anyVal := errorResult("failed to create command %q: type must be check, notification, miscellaneous, or discovery", in.Name)
+			return res, anyVal, nil
+		}
+		cmd, err := create(ctx, centreon.CreateCommandRequest{
+			Name:        in.Name,
+			Type:        cmdType,
+			CommandLine: in.CommandLine,
+			IsShell:     in.IsShell,
+		})
+		if err != nil {
+			reason := redact.Reason(err)
+			if hasHTTPStatus(err, http.StatusConflict) {
+				reason += "; a command with this name may already exist"
+			}
+			logger.Error("failed: centreon_command_create", "error", reason, "name", in.Name)
+			res, anyVal := errorResult("failed to create command %q: %s", in.Name, reason)
+			return res, anyVal, nil
+		}
+		res, anyVal := successResult(logger, "centreon_command_create", "Created command with ID %d", cmd.ID)
+		return res, anyVal, nil
+	}
+}
+
+func commandCreateHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in CreateCommandInput) (*mcp.CallToolResult, any, error) {
+	return commandCreateHandlerFn(client.Commands.Create, logger)
 }

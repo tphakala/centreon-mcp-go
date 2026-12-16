@@ -73,6 +73,7 @@ func TestReadOnly_MutatingToolsRefuse(t *testing.T) {
 		{"centreon_service_delete", map[string]any{"id": 1}},
 		{"centreon_downtime_cancel", map[string]any{"id": 1}},
 		{"centreon_time_period_delete", map[string]any{"id": 1}},
+		{"centreon_command_create", map[string]any{"name": "x", "type": "check", "commandLine": "x"}},
 		{"centreon_acknowledgement_host_cancel", map[string]any{"hostID": 1}},
 		{"centreon_resource_submit", map[string]any{"type": "host", "id": 1, "status": 0, "output": "x"}},
 		{"centreon_resource_check", map[string]any{"type": "host", "id": 1}},
