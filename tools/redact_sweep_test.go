@@ -89,6 +89,20 @@ func TestToolHandlers_ErrorNeverEchoesCredential(t *testing.T) {
 		{"host_template_create", func() (*mcp.CallToolResult, any, error) {
 			return hostTemplateCreateHandler(client, log)(ctx, req, CreateHostTemplateInput{Name: "t", Alias: "t"})
 		}},
+		{"service_template_create", func() (*mcp.CallToolResult, any, error) {
+			return serviceTemplateCreateHandler(client, log)(ctx, req, CreateServiceTemplateInput{Name: "t", Alias: "t"})
+		}},
+		{"host_template_update_macros", func() (*mcp.CallToolResult, any, error) {
+			v := "x"
+			return hostTemplateUpdateHandler(client, log)(ctx, req, UpdateHostTemplateInput{ID: 1, SetMacros: []SetMacroInput{{Name: "A", Value: &v}}})
+		}},
+		{"host_template_update_scalar", func() (*mcp.CallToolResult, any, error) {
+			name := "renamed"
+			return hostTemplateUpdateHandler(client, log)(ctx, req, UpdateHostTemplateInput{ID: 1, Name: &name})
+		}},
+		{"host_template_delete", func() (*mcp.CallToolResult, any, error) {
+			return hostTemplateDeleteHandler(client, log)(ctx, req, IDInput{ID: 1})
+		}},
 		{"service_template_update_macros", func() (*mcp.CallToolResult, any, error) {
 			// SetMacros makes the handler read the template first, so this runs
 			// the macro read sink through macroEditCall.
