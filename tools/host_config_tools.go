@@ -157,7 +157,7 @@ func RegisterHostConfigTools(s *Registrar, client *centreon.Client, logger *slog
 
 	addTool(s, &mcp.Tool{
 		Name:        "centreon_host_template_delete",
-		Description: "Permanently remove a host template by its numeric ID. Hosts and host templates that inherit from it lose it as a parent, so they stop inheriting its settings and macros, and its service template attachments are removed. Centreon refuses to delete a locked template (one shipped by a plugin pack). Use this to retire a template after moving hosts off it with centreon_host_update; to inspect it first use centreon_host_template_get. The deletion stays configuration-only until pushed live with centreon_poller_apply. Writes to Centreon.",
+		Description: "Permanently remove a host template by its numeric ID. Hosts and host templates that inherit from it lose it as a parent, so they stop inheriting its settings and macros, and its service template attachments are removed. Centreon refuses to delete a locked template (is_locked in centreon_host_template_get). Use this to retire a template after moving hosts off it with centreon_host_update; to inspect it first use centreon_host_template_get. The deletion stays configuration-only until pushed live with centreon_poller_apply. Writes to Centreon.",
 		Annotations: deleteTool("Delete host template"),
 	}, hostTemplateDeleteHandler(client, logger))
 }

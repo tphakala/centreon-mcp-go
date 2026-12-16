@@ -135,7 +135,7 @@ func RegisterServiceConfigTools(s *Registrar, client *centreon.Client, logger *s
 
 	addTool(s, &mcp.Tool{
 		Name:        "centreon_service_template_delete",
-		Description: "Permanently remove a service template by its numeric ID. Centreon does not refuse the deletion when services or other service templates inherit from it, and it does not move them, so move them first with centreon_service_update or centreon_service_template_update. Centreon answers HTTP 500 instead of refusing cleanly when the template is locked (one shipped by a plugin pack). Use this to retire a template; to inspect it first use centreon_service_template_get. The deletion stays configuration-only until pushed live with centreon_poller_apply. Writes to Centreon.",
+		Description: "Permanently remove a service template by its numeric ID. Centreon does not refuse the deletion when services or other service templates inherit from it, and it does not move them, so move them first with centreon_service_update or centreon_service_template_update. Centreon answers HTTP 500 instead of refusing cleanly when the template is locked (is_locked in centreon_service_template_get). Use this to retire a template; to inspect it first use centreon_service_template_get. The deletion stays configuration-only until pushed live with centreon_poller_apply. Writes to Centreon.",
 		Annotations: deleteTool("Delete service template"),
 	}, serviceTemplateDeleteHandler(client, logger))
 }
