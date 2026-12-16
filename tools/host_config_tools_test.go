@@ -954,6 +954,22 @@ func TestHostUpdateHandlerFn_NoPatchCases(t *testing.T) {
 			wantText: "not defined directly on the host",
 		},
 		{
+			name:       "an unchanged macro edit still sends the templates",
+			in:         UpdateHostInput{ID: 7, Templates: &[]int{3, 5}, SetMacros: []SetMacroInput{{Name: "a", Value: new("1")}}},
+			wantGet:    true,
+			wantUpdate: true,
+			wantText:   "Updated host 7",
+			check: func(t *testing.T, req *centreon.UpdateHostRequest) {
+				t.Helper()
+				if req.Macros != nil {
+					t.Errorf("Macros = %+v, want nil: the edit changed nothing", req.Macros)
+				}
+				if req.Templates == nil || len(*req.Templates) != 2 || (*req.Templates)[0] != 3 || (*req.Templates)[1] != 5 {
+					t.Errorf("Templates = %v, want [3 5] to be sent", req.Templates)
+				}
+			},
+		},
+		{
 			name:       "comment only neither reads nor sends macros",
 			in:         UpdateHostInput{ID: 7, Comment: &comment},
 			wantUpdate: true,

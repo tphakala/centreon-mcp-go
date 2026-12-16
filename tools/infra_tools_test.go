@@ -348,3 +348,43 @@ func TestCommandCreateHandlerFn_Errors(t *testing.T) {
 		}
 	})
 }
+
+// TestCommandCreateHandlerFn_NeverLogsCommandLine drives the unknown type, a 409
+// and a 500 plus a success with a command line holding a secret, and checks that
+// neither the log output nor the result text contains it.
+func TestCommandCreateHandlerFn_NeverLogsCommandLine(t *testing.T) {
+	const secret = "s3cr3t-token"
+	tests := []struct {
+		name      string
+		typ       string
+		createErr error
+	}{
+		{"success", "check", nil},
+		{"unknown type", "service", nil},
+		{"conflict", "check", &centreon.APIError{HTTPStatus: http.StatusConflict, Message: "x -p " + secret}},
+		{"server error", "check", &centreon.APIError{HTTPStatus: http.StatusInternalServerError, Message: "x -p " + secret}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs strings.Builder
+			logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			create := func(context.Context, centreon.CreateCommandRequest) (*centreon.Command, error) {
+				if tc.createErr != nil {
+					return nil, tc.createErr
+				}
+				return &centreon.Command{ID: 5}, nil
+			}
+			in := CreateCommandInput{Name: "c", Type: tc.typ, CommandLine: "check_x -p " + secret}
+			res, _, err := commandCreateHandlerFn(create, logger)(t.Context(), &mcp.CallToolRequest{}, in)
+			if err != nil {
+				t.Fatalf("handler returned error: %v", err)
+			}
+			if logs.Len() == 0 {
+				t.Fatal("handler logged nothing, so the log check proves nothing")
+			}
+			if strings.Contains(logs.String(), secret) || strings.Contains(textOf(t, res), secret) {
+				t.Errorf("command line leaked: logs = %q, result = %q", logs.String(), textOf(t, res))
+			}
+		})
+	}
+}

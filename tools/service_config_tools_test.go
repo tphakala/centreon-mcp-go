@@ -663,11 +663,12 @@ func TestServiceUpdateHandler_ServiceTemplateIDOnTheWire(t *testing.T) {
 
 // TestServiceUpdateHandler_RefusesNonPositiveServiceTemplateID checks that 0 and a
 // negative ID are refused before any request: 0 would otherwise reach Centreon
-// and fail as a missing template.
+// and fail as a missing template. The macro edit makes a check placed after the
+// macro read visible as a GET, which serviceTemplateIDWire rejects.
 func TestServiceUpdateHandler_RefusesNonPositiveServiceTemplateID(t *testing.T) {
 	for _, id := range []int{0, -3} {
 		t.Run(strconv.Itoa(id), func(t *testing.T) {
-			res, w := serviceTemplateIDWire(t, &UpdateServiceInput{ID: 9, ServiceTemplateID: &id})
+			res, w := serviceTemplateIDWire(t, &UpdateServiceInput{ID: 9, ServiceTemplateID: &id, RemoveMacros: []string{"A"}})
 			if !res.IsError || !strings.Contains(textOf(t, res), "positive") {
 				t.Errorf("result = %q (IsError %v), want an error containing \"positive\"", textOf(t, res), res.IsError)
 			}
