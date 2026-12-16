@@ -132,9 +132,15 @@ func instructionsFor(readOnly bool) string {
 // same-host behaviours such as trailing-slash normalisation and an http->https
 // upgrade keep working. The match is an exact hostname (case-insensitive),
 // intentionally stricter than net/http's domain-or-subdomain rule: a redirect to
-// a different subdomain is refused (fail-closed for a credential header). A
-// same-host https->http downgrade is still allowed here; cleartext transport is
-// out of scope for this fix and owned by issue #28.
+// a different subdomain is refused (fail-closed for a credential header).
+//
+// A chain that started on https must also stay on https: net/http copies every
+// original header to the redirect target and strips only Authorization, Cookie
+// and the like, and only across domains (net/http/client.go:700-705, go1.27.5),
+// so following an https->http hop would send X-AUTH-TOKEN, and on a 307 or 308
+// the request body, in cleartext (CWE-319). The check compares each target against via[0], so a later hop
+// cannot drop to http either. A chain that started on http is left alone: the
+// operator configured cleartext.
 //
 // net/http invokes CheckRedirect only while following a redirect, so via always
 // holds at least the original request; the len(via)==0 guard is defensive
@@ -153,16 +159,19 @@ func noCrossHostRedirect(req *http.Request, via []*http.Request) error {
 		// package. The sentinel's own text still contains "cross-host redirect".
 		return fmt.Errorf("%w from %q to %q", redact.ErrCrossHostRedirect, origin, target)
 	}
+	if via[0].URL.Scheme == "https" && req.URL.Scheme != "https" {
+		return fmt.Errorf("%w from https to %q", redact.ErrInsecureRedirect, req.URL.Scheme)
+	}
 	return nil
 }
 
 // newHTTPClient builds the HTTP client shared by every Centreon request. It
 // always installs noCrossHostRedirect so the X-AUTH-TOKEN header cannot leak
-// across a cross-host redirect (see that function). When allowSelfSigned is set
-// it clones http.DefaultTransport and disables TLS verification for self-signed
-// Centreon instances; cloning (rather than mutating the shared default) both
-// avoids polluting other users of http.DefaultTransport and preserves settings
-// like ForceAttemptHTTP2.
+// across a cross-host redirect or an https to http downgrade (see that
+// function). When allowSelfSigned is set it clones http.DefaultTransport and
+// disables TLS verification for self-signed Centreon instances; cloning (rather
+// than mutating the shared default) both avoids polluting other users of
+// http.DefaultTransport and preserves settings like ForceAttemptHTTP2.
 func newHTTPClient(allowSelfSigned bool) (*http.Client, error) {
 	hc := &http.Client{
 		Timeout:       httpClientTimeout,
