@@ -415,6 +415,22 @@ func TestHostTemplateUpdateHandlerFn_Cases(t *testing.T) {
 			},
 		},
 		{
+			name:       "an unchanged macro edit still sends the templates and no macros",
+			in:         UpdateHostTemplateInput{ID: 9, Templates: &[]int{4, 2}, SetMacros: []SetMacroInput{{Name: "a", Value: new("1")}}},
+			wantGet:    true,
+			wantUpdate: true,
+			wantText:   "Updated host template 9",
+			check: func(t *testing.T, req *centreon.UpdateHostTemplateRequest) {
+				t.Helper()
+				if req.Macros != nil {
+					t.Errorf("Macros = %+v, want nil: the edit changed nothing", req.Macros)
+				}
+				if req.Templates == nil || !slices.Equal(*req.Templates, []int{4, 2}) {
+					t.Errorf("Templates = %v, want [4 2]", req.Templates)
+				}
+			},
+		},
+		{
 			name:       "omitted list fields stay nil when another field changes",
 			in:         UpdateHostTemplateInput{ID: 9, Name: new("renamed")},
 			wantUpdate: true,
@@ -522,10 +538,9 @@ func assertPatchBody(t *testing.T, w *macroWire, want map[string]string) {
 }
 
 // TestTemplateUpdate_ListFieldsOnTheWire pins the list fields of both update
-// handlers through the real client: an explicit empty list goes out as [] (a
-// pointer to a nil slice would become null or be dropped, and Centreon would stop
-// clearing), repeats are removed from the category lists, and checkCommandArgs is
-// passed through as given.
+// handlers through the real client: an explicit empty list is sent as [] and
+// not dropped, repeats are removed from the category lists, and checkCommandArgs
+// is passed through as given.
 func TestTemplateUpdate_ListFieldsOnTheWire(t *testing.T) {
 	t.Run("host template", func(t *testing.T) {
 		tests := []struct {
@@ -627,8 +642,9 @@ func runServiceTemplateUpdateCase(t *testing.T, tc *serviceTemplateUpdateCase) {
 }
 
 // TestServiceTemplateUpdateHandlerFn_Cases is the service template twin of the host
-// table: when nothing is written, that a macro edit that changes nothing sends no
-// macros key but still sends another field, and that an omitted list stays nil.
+// table. It pins when nothing is written, that a macro edit that changes nothing
+// sends no macros key but still sends another field, and that an omitted list
+// stays nil.
 func TestServiceTemplateUpdateHandlerFn_Cases(t *testing.T) {
 	routeNotFound := &centreon.APIError{HTTPStatus: http.StatusNotFound, Message: `No route found for "GET /centreon/api/latest/configuration/services/templates/9"`}
 	tests := []serviceTemplateUpdateCase{
