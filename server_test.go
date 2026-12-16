@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/tphakala/centreon-mcp-go/v2/internal/redact"
 )
 
 // credentialProbeRoute is the fake-Centreon route checkCredentials and
@@ -1205,6 +1207,9 @@ func TestNewHTTPClient_BlocksCrossHostRedirect(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "cross-host redirect") {
 		t.Errorf("want a cross-host redirect error, got: %v", err)
+	}
+	if got := redact.Reason(err); got != "cross-host redirect refused" {
+		t.Errorf("redact.Reason(%v) = %q, want %q", err, got, "cross-host redirect refused")
 	}
 }
 
