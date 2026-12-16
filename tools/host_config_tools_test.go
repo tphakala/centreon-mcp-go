@@ -1053,3 +1053,51 @@ func TestHostUpdateHandler_RemovingLastMacroSendsEmptyArray(t *testing.T) {
 		t.Errorf("PATCH macros = %s, want []", got)
 	}
 }
+
+// assertTemplatesOnTheWire sends in through the real handler and client and checks
+// the PATCH: wantTemplates is the raw templates value, or "" when the key must be
+// absent. It also checks that no host read and no macros key happen.
+func assertTemplatesOnTheWire(t *testing.T, in *UpdateHostInput, wantTemplates string) {
+	t.Helper()
+	client, w := newMacroWireClient(t, "/configuration/hosts/7", macroWireHostDetail)
+	res, _, err := hostUpdateHandler(client, testLogger(t))(t.Context(), &mcp.CallToolRequest{}, *in)
+	if err != nil {
+		t.Fatalf("handler returned error: %v", err)
+	}
+	if res.IsError {
+		t.Fatalf("unexpected tool error: %s", textOf(t, res))
+	}
+	if w.getCalls != 0 || w.patchCalls != 1 {
+		t.Fatalf("GET calls = %d, PATCH calls = %d, want 0 and 1", w.getCalls, w.patchCalls)
+	}
+	got, present := w.patchBody["templates"]
+	switch {
+	case wantTemplates == "" && present:
+		t.Errorf("PATCH has templates = %s, want the key absent", got)
+	case wantTemplates != "" && string(got) != wantTemplates:
+		t.Errorf("PATCH templates = %s, want %s", got, wantTemplates)
+	}
+	if _, present := w.patchBody["macros"]; present {
+		t.Errorf("PATCH has a macros key: %s", w.patchBody["macros"])
+	}
+}
+
+// TestHostUpdateHandler_TemplatesOnTheWire pins what centreon_host_update sends
+// for templates. The omitted row guards the destructive case: a pointer to a nil
+// slice would be sent as [] and detach every template.
+func TestHostUpdateHandler_TemplatesOnTheWire(t *testing.T) {
+	tests := []struct {
+		name          string
+		in            UpdateHostInput
+		wantTemplates string
+	}{
+		{"repeats removed, first occurrence order kept", UpdateHostInput{ID: 7, Templates: &[]int{12, 4, 12, 9}}, `[12,4,9]`},
+		{"empty list clears", UpdateHostInput{ID: 7, Templates: &[]int{}}, `[]`},
+		{"omitted sends no key", UpdateHostInput{ID: 7, Comment: new("x")}, ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assertTemplatesOnTheWire(t, &tc.in, tc.wantTemplates)
+		})
+	}
+}

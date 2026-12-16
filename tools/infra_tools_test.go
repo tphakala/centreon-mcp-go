@@ -2,7 +2,9 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -218,4 +220,131 @@ func TestCommandListHandler_TrailingBackslashSearchOn2610(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestCommandCreateHandler_SendsBodyOn2510 runs the real client against a fake
+// Centreon 25.10 and pins the POST body the tool produces (the type as the
+// 25.10 integer) and that the success text echoes the ID but not the command
+// line, which can carry credentials.
+func TestCommandCreateHandler_SendsBodyOn2510(t *testing.T) {
+	var gotBody map[string]json.RawMessage
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/platform/versions"):
+			_, _ = w.Write([]byte(`{"web":{"version":"25.10.20","major":"25","minor":"10","fix":"20"},"modules":{},"widgets":{}}`))
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/configuration/commands"):
+			raw, _ := io.ReadAll(r.Body)
+			if err := json.Unmarshal(raw, &gotBody); err != nil {
+				t.Errorf("POST body is not a JSON object: %v: %s", err, raw)
+			}
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":77,"name":"check_nrpe4","type":2,"command_line":"x"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(fake.Close)
+
+	client, err := centreon.NewClient(fake.URL, centreon.WithAPIToken("t"))
+	if err != nil {
+		t.Fatalf("new client: %v", err)
+	}
+	const line = "$USER1$/check_nrpe -H $HOSTADDRESS$"
+	in := CreateCommandInput{Name: "check_nrpe4", Type: "check", CommandLine: line, IsShell: true}
+	res, _, err := commandCreateHandler(client, testLogger(t))(t.Context(), &mcp.CallToolRequest{}, in)
+	if err != nil {
+		t.Fatalf("handler returned error: %v", err)
+	}
+	if res.IsError {
+		t.Fatalf("unexpected tool error: %s", textOf(t, res))
+	}
+	want := map[string]string{
+		"name":         `"check_nrpe4"`,
+		"type":         `2`,
+		"command_line": `"` + line + `"`,
+		"is_shell":     `true`,
+	}
+	if len(gotBody) != len(want) {
+		t.Errorf("POST body keys = %v, want exactly %d keys", gotBody, len(want))
+	}
+	for k, v := range want {
+		if got := string(gotBody[k]); got != v {
+			t.Errorf("POST %s = %s, want %s", k, got, v)
+		}
+	}
+	text := textOf(t, res)
+	if !strings.Contains(text, "Created command with ID 77") {
+		t.Errorf("text = %q, want it to contain the new ID", text)
+	}
+	if strings.Contains(text, "check_nrpe -H") {
+		t.Errorf("text echoes the command line: %q", text)
+	}
+}
+
+// runCommandCreate calls the handler with an injected create and returns the
+// result, the number of create calls and the last request it saw.
+func runCommandCreate(t *testing.T, typ string, createErr error) (res *mcp.CallToolResult, calls int, got centreon.CreateCommandRequest) {
+	t.Helper()
+	create := func(_ context.Context, req centreon.CreateCommandRequest) (*centreon.Command, error) {
+		calls++
+		got = req
+		if createErr != nil {
+			return nil, createErr
+		}
+		return &centreon.Command{ID: 5}, nil
+	}
+	in := CreateCommandInput{Name: "c", Type: typ, CommandLine: "run", IsShell: true}
+	res, _, err := commandCreateHandlerFn(create, testLogger(t))(t.Context(), &mcp.CallToolRequest{}, in)
+	if err != nil {
+		t.Fatalf("handler returned error: %v", err)
+	}
+	return res, calls, got
+}
+
+// TestCommandCreateHandlerFn_TypeMapping covers the type-name mapping, trim and
+// case included: each row catches a swapped constant.
+func TestCommandCreateHandlerFn_TypeMapping(t *testing.T) {
+	tests := []struct {
+		typ  string
+		want centreon.CommandType
+	}{
+		{"check", centreon.CommandTypeCheck},
+		{"notification", centreon.CommandTypeNotification},
+		{"miscellaneous", centreon.CommandTypeMiscellaneous},
+		{"discovery", centreon.CommandTypeDiscovery},
+		{" Check ", centreon.CommandTypeCheck},
+	}
+	for _, tc := range tests {
+		t.Run(tc.typ, func(t *testing.T) {
+			res, calls, got := runCommandCreate(t, tc.typ, nil)
+			if res.IsError || calls != 1 {
+				t.Fatalf("IsError = %v, create calls = %d, want success and 1: %s", res.IsError, calls, textOf(t, res))
+			}
+			if got.Type != tc.want || got.Name != "c" || got.CommandLine != "run" || !got.IsShell {
+				t.Errorf("request = %+v, want type %v and the input fields passed through", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestCommandCreateHandlerFn_Errors covers the refusal of an unknown type before
+// any call and the 409 hint, which must not echo Centreon's message.
+func TestCommandCreateHandlerFn_Errors(t *testing.T) {
+	t.Run("unknown type is refused before any call", func(t *testing.T) {
+		res, calls, _ := runCommandCreate(t, "service", nil)
+		if !res.IsError || calls != 0 || !strings.Contains(textOf(t, res), "type must be") {
+			t.Errorf("IsError = %v, create calls = %d, text = %q, want a refusal with no call", res.IsError, calls, textOf(t, res))
+		}
+	})
+	t.Run("conflict carries a hint", func(t *testing.T) {
+		res, _, _ := runCommandCreate(t, "check", &centreon.APIError{HTTPStatus: http.StatusConflict, Message: "secret detail"})
+		text := textOf(t, res)
+		if !res.IsError || !strings.Contains(text, "HTTP 409") || !strings.Contains(text, "may already exist") {
+			t.Errorf("text = %q (IsError %v), want HTTP 409 and the name hint", text, res.IsError)
+		}
+		if strings.Contains(text, "secret detail") {
+			t.Errorf("error echoes the Centreon message: %q", text)
+		}
+	})
 }
