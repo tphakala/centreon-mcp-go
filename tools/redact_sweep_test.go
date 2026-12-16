@@ -86,6 +86,37 @@ func TestToolHandlers_ErrorNeverEchoesCredential(t *testing.T) {
 		{"service_template_get", func() (*mcp.CallToolResult, any, error) {
 			return serviceTemplateGetHandler(client, log)(ctx, req, IDInput{ID: 1})
 		}},
+		{"host_template_create", func() (*mcp.CallToolResult, any, error) {
+			return hostTemplateCreateHandler(client, log)(ctx, req, CreateHostTemplateInput{Name: "t", Alias: "t"})
+		}},
+		{"service_template_create", func() (*mcp.CallToolResult, any, error) {
+			return serviceTemplateCreateHandler(client, log)(ctx, req, CreateServiceTemplateInput{Name: "t", Alias: "t"})
+		}},
+		{"host_template_update_macros", func() (*mcp.CallToolResult, any, error) {
+			v := "x"
+			return hostTemplateUpdateHandler(client, log)(ctx, req, UpdateHostTemplateInput{ID: 1, SetMacros: []SetMacroInput{{Name: "A", Value: &v}}})
+		}},
+		{"host_template_update_scalar", func() (*mcp.CallToolResult, any, error) {
+			name := "renamed"
+			return hostTemplateUpdateHandler(client, log)(ctx, req, UpdateHostTemplateInput{ID: 1, Name: &name})
+		}},
+		{"host_template_delete", func() (*mcp.CallToolResult, any, error) {
+			return hostTemplateDeleteHandler(client, log)(ctx, req, IDInput{ID: 1})
+		}},
+		{"service_template_update_macros", func() (*mcp.CallToolResult, any, error) {
+			// SetMacros makes the handler read the template first, so this runs
+			// the macro read sink through macroEditCall.
+			v := "x"
+			return serviceTemplateUpdateHandler(client, log)(ctx, req, UpdateServiceTemplateInput{ID: 1, SetMacros: []SetMacroInput{{Name: "A", Value: &v}}})
+		}},
+		{"service_template_update_scalar", func() (*mcp.CallToolResult, any, error) {
+			// No macro edit: the write sink itself runs.
+			name := "renamed"
+			return serviceTemplateUpdateHandler(client, log)(ctx, req, UpdateServiceTemplateInput{ID: 1, Name: &name})
+		}},
+		{"service_template_delete", func() (*mcp.CallToolResult, any, error) {
+			return serviceTemplateDeleteHandler(client, log)(ctx, req, IDInput{ID: 1})
+		}},
 		{"host_update_macros", func() (*mcp.CallToolResult, any, error) {
 			// SetMacros makes the handler read the host first; the failing
 			// transport yields a *url.Error, so versionSensitiveReason falls

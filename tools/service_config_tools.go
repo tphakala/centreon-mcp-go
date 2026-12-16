@@ -2,7 +2,9 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"net/http"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	centreon "github.com/tphakala/centreon-go-client/v2"
@@ -109,7 +111,7 @@ func RegisterServiceConfigTools(s *Registrar, client *centreon.Client, logger *s
 
 	addTool(s, &mcp.Tool{
 		Name:        "centreon_service_template_list",
-		Description: "List stored service template configurations, the reusable presets that new services inherit their settings from, with optional name search and pagination. Use this to find a template id to pass to centreon_service_create or to centreon_service_template_get, which returns one template's macros and parents; for actual services rather than their templates use centreon_service_list. Returns page 1 with 30 results by default (maximum 100 per page) and reflects saved configuration only. Read-only.",
+		Description: "List stored service template configurations, the reusable presets that new services inherit their settings from, with optional name search and pagination. Use this to find a template id to pass to centreon_service_create, to serviceTemplateID of centreon_service_update, or to centreon_service_template_get, which returns one template's macros and parents; to define, change, or remove a template use centreon_service_template_create, centreon_service_template_update, or centreon_service_template_delete; for actual services rather than their templates use centreon_service_list. Returns page 1 with 30 results by default (maximum 100 per page) and reflects saved configuration only. Read-only.",
 		Annotations: readOnlyTool("List service templates"),
 	}, serviceTemplateListHandler(client, logger))
 
@@ -118,6 +120,24 @@ func RegisterServiceConfigTools(s *Registrar, client *centreon.Client, logger *s
 		Description: "Fetch the stored configuration of a single service template by its numeric id, including the custom macros defined on it (password values are null because Centreon never returns them), its parent service template in service_template_id, and the host templates it is attached to in host_templates. Use this to see what a template contributes to the services that inherit from it; to find template ids use centreon_service_template_list. Requires id and returns configuration only. On a Centreon without the per-template detail route the tool reports it as unsupported on this Centreon version. Templates expose no notification recipients; for the effective recipients use centreon_notification_policy_host_get or centreon_notification_policy_service_get on a host or service. Read-only.",
 		Annotations: readOnlyTool("Get service template"),
 	}, serviceTemplateGetHandler(client, logger))
+
+	addTool(s, &mcp.Tool{
+		Name:        "centreon_service_template_create",
+		Description: "Define a new service template, a reusable preset that services and other service templates inherit checks, macros, and settings from, with a name and an alias plus an optional check command and arguments, a parent service template (serviceTemplateID), the host templates it is linked to (hostTemplates), service categories, and macros, and return its numeric ID. Use this when rolling out a new template; to change one use centreon_service_template_update, to put existing services on it use serviceTemplateID of centreon_service_update, to create a service from it use centreon_service_create, and to find templates use centreon_service_template_list. Requires name and a non-empty alias. Repeated host template IDs are removed. The template stays configuration-only until pushed live with centreon_poller_apply. Writes to Centreon.",
+		Annotations: createTool("Create service template"),
+	}, serviceTemplateCreateHandler(client, logger))
+
+	addTool(s, &mcp.Tool{
+		Name:        "centreon_service_template_update",
+		Description: "Modify selected fields of an existing service template such as name, alias, check command and arguments, check period, check intervals, parent service template, linked host templates, or service categories, leaving unspecified fields untouched, and add, change, or remove its custom macros with setMacros and removeMacros. serviceTemplateID replaces the parent service template (find IDs with centreon_service_template_list) and cannot remove it. hostTemplates replaces the host templates it is linked to with the given IDs, an empty list detaches all of them, and repeated IDs are removed. serviceCategories replaces the categories you can see with the given service category IDs. Use this to edit a template created with centreon_service_template_create; to create one use that tool and to remove one use centreon_service_template_delete. Requires id, applies a partial update, and the change stays configuration-only until pushed live with centreon_poller_apply. Macro edits are merged into the macros defined directly on the template, so untouched macros and stored passwords are kept: setMacros matches names case-insensitively and needs a value only for a new macro or a new password, and removeMacros ignores a name that is not a direct macro (it may be inherited from a parent service template). Centreon does not keep a direct macro whose value and password flag equal the inherited one, nor a non-password direct macro with an empty value that the check command defines, and removing a direct macro makes the inherited value, if any, effective. Macro edits first read the template and then write its full macro set, so a concurrent edit made between the read and the write can be overwritten, and they need the per-template detail route, which the other fields do not. Writes to Centreon.",
+		Annotations: updateTool("Update service template"),
+	}, serviceTemplateUpdateHandler(client, logger))
+
+	addTool(s, &mcp.Tool{
+		Name:        "centreon_service_template_delete",
+		Description: "Permanently remove a service template by its numeric ID. Centreon does not refuse the deletion when services or other service templates inherit from it, and it does not move them, so move them first with centreon_service_update or centreon_service_template_update. Centreon answers HTTP 500 instead of refusing cleanly when the template is locked (is_locked in centreon_service_template_get). Use this to retire a template; to inspect it first use centreon_service_template_get. The deletion stays configuration-only until pushed live with centreon_poller_apply. Writes to Centreon.",
+		Annotations: deleteTool("Delete service template"),
+	}, serviceTemplateDeleteHandler(client, logger))
 }
 
 // CreateServiceInput is the input for the centreon_service_create tool.
@@ -582,4 +602,208 @@ func serviceTemplateGetHandlerFn(
 
 func serviceTemplateGetHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
 	return serviceTemplateGetHandlerFn(client.ServiceTemplates.Get, logger)
+}
+
+// CreateServiceTemplateInput is the input for the centreon_service_template_create tool.
+type CreateServiceTemplateInput struct {
+	Name              string       `json:"name"                        jsonschema:"Service template name"`
+	Alias             string       `json:"alias"                       jsonschema:"Service template alias. Centreon requires a non-empty alias"`
+	CheckCommandID    int          `json:"checkCommandID,omitempty"    jsonschema:"Check command ID"`
+	CheckCommandArgs  []string     `json:"checkCommandArgs,omitempty"  jsonschema:"Check command arguments, in $ARG1$, $ARG2$ order"`
+	ServiceTemplateID int          `json:"serviceTemplateID,omitempty" jsonschema:"Parent service template ID to inherit config from. Omit for none"`
+	HostTemplates     []int        `json:"hostTemplates,omitempty"     jsonschema:"Host template IDs this service template is linked to. Repeated IDs are removed"`
+	ServiceCategories []int        `json:"serviceCategories,omitempty" jsonschema:"Service category IDs"`
+	Macros            []MacroInput `json:"macros,omitempty"            jsonschema:"Custom macros"`
+}
+
+// UpdateServiceTemplateInput is the input for the centreon_service_template_update tool.
+type UpdateServiceTemplateInput struct {
+	ID                  int       `json:"id"                            jsonschema:"Service template ID"`
+	Name                *string   `json:"name,omitempty"                jsonschema:"Service template name"`
+	Alias               *string   `json:"alias,omitempty"               jsonschema:"Service template alias; must not be empty"`
+	CheckCommandID      *int      `json:"checkCommandID,omitempty"      jsonschema:"Check command ID"`
+	CheckCommandArgs    *[]string `json:"checkCommandArgs,omitempty"    jsonschema:"Check command arguments, replacing the current ones"`
+	CheckTimeperiodID   *int      `json:"checkTimeperiodID,omitempty"   jsonschema:"Check time period ID"`
+	MaxCheckAttempts    *int      `json:"maxCheckAttempts,omitempty"    jsonschema:"Maximum check attempts"`
+	NormalCheckInterval *int      `json:"normalCheckInterval,omitempty" jsonschema:"Normal check interval"`
+	RetryCheckInterval  *int      `json:"retryCheckInterval,omitempty"  jsonschema:"Retry check interval"`
+	ServiceTemplateID   *int      `json:"serviceTemplateID,omitempty"   jsonschema:"Parent service template ID to move the template onto, replacing its current parent. Must be positive; removing the parent is not supported. Omit to keep the current parent"`
+	HostTemplates       *[]int    `json:"hostTemplates,omitempty"       jsonschema:"Host template IDs that replace all current host template links. Repeated IDs are removed; an empty list detaches every host template"`
+	ServiceCategories   *[]int    `json:"serviceCategories,omitempty"   jsonschema:"Service category IDs that replace the current categories"`
+
+	SetMacros    []SetMacroInput `json:"setMacros,omitempty"    jsonschema:"Macros to add or change on the template. Names match case-insensitively. A value is needed only for a new macro or a new password; omit it to keep what is stored"`
+	RemoveMacros []string        `json:"removeMacros,omitempty" jsonschema:"Names of macros defined directly on the template to remove, matched case-insensitively. A name that is not a direct macro is ignored"`
+}
+
+// serviceTemplateCreateHandlerFn implements centreon_service_template_create. Name
+// and alias are checked first because Centreon requires both, and a negative
+// serviceTemplateID is refused (0 means no parent). Lists and macros stay nil when
+// the caller sent none, so the create body carries only what was asked for.
+func serviceTemplateCreateHandlerFn(
+	create func(context.Context, centreon.CreateServiceTemplateRequest) (int, error),
+	logger *slog.Logger,
+) func(ctx context.Context, req *mcp.CallToolRequest, in CreateServiceTemplateInput) (*mcp.CallToolResult, any, error) {
+	return func(ctx context.Context, _ *mcp.CallToolRequest, in CreateServiceTemplateInput) (*mcp.CallToolResult, any, error) {
+		ctx = centreon.WithToolName(ctx, "centreon_service_template_create")
+		logger.Info("centreon_service_template_create", "name", in.Name)
+		err := validateTemplateNames(&in.Name, &in.Alias)
+		if err == nil && in.ServiceTemplateID < 0 {
+			err = errors.New("serviceTemplateID must not be negative")
+		}
+		if err != nil {
+			logger.Error("failed: centreon_service_template_create", "error", err.Error(), "name", in.Name)
+			res, anyVal := errorResult("failed to create service template %q: %s", in.Name, err.Error())
+			return res, anyVal, nil
+		}
+		id, err := create(ctx, centreon.CreateServiceTemplateRequest{
+			Name:              in.Name,
+			Alias:             in.Alias,
+			CheckCommandID:    in.CheckCommandID,
+			CheckCommandArgs:  in.CheckCommandArgs,
+			ServiceTemplateID: in.ServiceTemplateID,
+			HostTemplates:     optionalIDs(in.HostTemplates),
+			ServiceCategories: optionalIDs(in.ServiceCategories),
+			Macros:            optionalMacros(in.Macros),
+		})
+		if err != nil {
+			reason := redact.Reason(err)
+			logger.Error("failed: centreon_service_template_create", "error", reason, "name", in.Name)
+			res, anyVal := errorResult("failed to create service template %q: %s", in.Name, reason)
+			return res, anyVal, nil
+		}
+		res, anyVal := successResult(logger, "centreon_service_template_create", "Created service template with ID %d", id)
+		return res, anyVal, nil
+	}
+}
+
+func serviceTemplateCreateHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in CreateServiceTemplateInput) (*mcp.CallToolResult, any, error) {
+	return serviceTemplateCreateHandlerFn(client.ServiceTemplates.Create, logger)
+}
+
+// serviceTemplateUpdateRouteMsg is the fixed reason when a macro edit cannot read the template.
+const serviceTemplateUpdateRouteMsg = "editing macros requires a Centreon version with GET /configuration/services/templates/{id}; nothing was changed"
+
+// buildUpdateServiceTemplateRequest maps the input fields to the client request.
+// It never sets Macros (that is the merge's decision) and never sets IsLocked,
+// which Centreon's PATCH schema rejects. A list field is set only when the caller
+// sent it: a pointer to a nil slice would go out as [] and clear the field (client
+// service_templates.go Update at v2.6.0).
+func buildUpdateServiceTemplateRequest(in *UpdateServiceTemplateInput) centreon.UpdateServiceTemplateRequest {
+	req := centreon.UpdateServiceTemplateRequest{
+		Name:                in.Name,
+		Alias:               in.Alias,
+		CheckCommandID:      in.CheckCommandID,
+		CheckTimeperiodID:   in.CheckTimeperiodID,
+		MaxCheckAttempts:    in.MaxCheckAttempts,
+		NormalCheckInterval: in.NormalCheckInterval,
+		RetryCheckInterval:  in.RetryCheckInterval,
+		CheckCommandArgs:    in.CheckCommandArgs,
+		ServiceTemplateID:   in.ServiceTemplateID,
+	}
+	if in.HostTemplates != nil {
+		h := dedupeIDs(*in.HostTemplates)
+		req.HostTemplates = &h
+	}
+	if in.ServiceCategories != nil {
+		c := dedupeIDs(*in.ServiceCategories)
+		req.ServiceCategories = &c
+	}
+	return req
+}
+
+// serviceTemplateUpdateHandlerFn implements centreon_service_template_update with
+// the same macro flow as hostTemplateUpdateHandlerFn. A blank name or alias, or a
+// serviceTemplateID that is not positive, is refused before any read or write.
+// getDetail and update are injected for testing.
+//
+// At Centreon develop 9165df980c the host templates step of this use case only
+// deletes and re-inserts the template's host_service_relation rows
+// (PartialUpdateServiceTemplate.php:158-176 and DbWriteServiceTemplateRepository.php
+// unlinkHosts :355 and linkToHosts :308, under centreon/src/Core/ServiceTemplate),
+// and a change of service_template_id goes through the plain row update
+// (writeRepository->update at PartialUpdateServiceTemplate.php:606); neither path
+// deletes a service. Other versions are NOT MEASURED.
+func serviceTemplateUpdateHandlerFn(
+	getDetail func(context.Context, int) (*centreon.ServiceTemplateDetail, error),
+	update func(context.Context, int, centreon.UpdateServiceTemplateRequest) error,
+	logger *slog.Logger,
+) func(ctx context.Context, req *mcp.CallToolRequest, in UpdateServiceTemplateInput) (*mcp.CallToolResult, any, error) {
+	return func(ctx context.Context, _ *mcp.CallToolRequest, in UpdateServiceTemplateInput) (*mcp.CallToolResult, any, error) {
+		ctx = centreon.WithToolName(ctx, "centreon_service_template_update")
+		logger.Info("centreon_service_template_update", "id", in.ID, "setMacros", len(in.SetMacros), "removeMacros", len(in.RemoveMacros))
+		err := validateTemplateNames(in.Name, in.Alias)
+		if err == nil && in.ServiceTemplateID != nil && *in.ServiceTemplateID <= 0 {
+			err = errors.New("serviceTemplateID must be a positive service template ID; removing the parent is not supported")
+		}
+		if err != nil {
+			logger.Error("failed: centreon_service_template_update", "error", err.Error(), "id", in.ID)
+			res, anyVal := errorResult("failed to update service template %d: %s", in.ID, err.Error())
+			return res, anyVal, nil
+		}
+		req := buildUpdateServiceTemplateRequest(&in)
+		edit := macroEditCall{tool: "centreon_service_template_update", kind: "service template", id: in.ID, routeMsg: serviceTemplateUpdateRouteMsg, set: in.SetMacros, remove: in.RemoveMacros}
+		plan, fail := edit.run(ctx, logger, func(ctx context.Context) ([]centreon.Macro, error) {
+			detail, err := getDetail(ctx, in.ID)
+			if err != nil {
+				return nil, err
+			}
+			return toMacros(detail.Macros), nil
+		})
+		if fail != nil {
+			return fail, nil, nil
+		}
+		if plan.changed {
+			req.Macros = &plan.merged
+		}
+		if plan.requested && !plan.changed && req == (centreon.UpdateServiceTemplateRequest{}) {
+			res, anyVal := successResult(logger, "centreon_service_template_update", "No changes for service template %d%s", in.ID, edit.notes(&plan))
+			return res, anyVal, nil
+		}
+		if err := update(ctx, in.ID, req); err != nil {
+			reason := redact.Reason(err)
+			logger.Error("failed: centreon_service_template_update", "error", reason, "id", in.ID)
+			res, anyVal := errorResult("failed to update service template %d: %s", in.ID, reason)
+			return res, anyVal, nil
+		}
+		res, anyVal := successResult(logger, "centreon_service_template_update", "Updated service template %d%s", in.ID, edit.notes(&plan))
+		return res, anyVal, nil
+	}
+}
+
+func serviceTemplateUpdateHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in UpdateServiceTemplateInput) (*mcp.CallToolResult, any, error) {
+	return serviceTemplateUpdateHandlerFn(client.ServiceTemplates.Get, client.ServiceTemplates.Update, logger)
+}
+
+// serviceTemplateLockedHint is appended to the classified reason when deleting a
+// service template fails with HTTP 500. Centreon answers a locked template with an
+// ErrorResponse, which its JsonFormatter maps to 500 (DeleteServiceTemplate.php:90-101
+// and JsonFormatter.php:64-67 at Centreon develop 9165df980c, under centreon/src/Core),
+// so the hint keeps a caller from reading it as an outage. It is a fixed string:
+// the Centreon message is never echoed. Other causes of a 500 are not excluded,
+// which the wording leaves open.
+const serviceTemplateLockedHint = "; Centreon answers HTTP 500 when the service template is locked (a Centreon defect, not an outage), so check is_locked with centreon_service_template_get"
+
+func serviceTemplateDeleteHandlerFn(
+	fn func(context.Context, int) error,
+	logger *slog.Logger,
+) func(ctx context.Context, req *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
+	return func(ctx context.Context, _ *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
+		ctx = centreon.WithToolName(ctx, "centreon_service_template_delete")
+		logger.Info("centreon_service_template_delete", "id", in.ID)
+		if err := fn(ctx, in.ID); err != nil {
+			reason := redact.Reason(err)
+			if hasHTTPStatus(err, http.StatusInternalServerError) {
+				reason += serviceTemplateLockedHint
+			}
+			logger.Error("failed: centreon_service_template_delete", "error", reason, "id", in.ID)
+			res, anyVal := errorResult("failed to delete service template %d: %s", in.ID, reason)
+			return res, anyVal, nil
+		}
+		res, anyVal := successResult(logger, "centreon_service_template_delete", "Deleted service template %d", in.ID)
+		return res, anyVal, nil
+	}
+}
+
+func serviceTemplateDeleteHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
+	return serviceTemplateDeleteHandlerFn(client.ServiceTemplates.Delete, logger)
 }

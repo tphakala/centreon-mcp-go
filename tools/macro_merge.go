@@ -12,7 +12,8 @@ import (
 	centreon "github.com/tphakala/centreon-go-client/v2"
 )
 
-// SetMacroInput is one entry of setMacros on the host and service update tools.
+// SetMacroInput is one entry of setMacros on the host, service, host template and
+// service template update tools.
 // Only name is required for an existing macro; the other fields are applied when
 // present and left as stored when omitted.
 type SetMacroInput struct {
@@ -204,11 +205,11 @@ func toMacros[T macroConverter](in []T) []centreon.Macro {
 	return out
 }
 
-// macroEditCall is the macro part of one update tool call. The host and service
-// update handlers share it so the read, merge and error reporting stay in step.
+// macroEditCall is the macro part of one update tool call. The update handlers
+// share it so the read, merge and error reporting stay in step.
 type macroEditCall struct {
 	tool     string // tool name, for the log
-	kind     string // "host" or "service"
+	kind     string // "host", "service", "host template" or "service template"
 	id       int
 	routeMsg string // fixed reason when the detail route is absent
 	set      []SetMacroInput
