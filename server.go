@@ -128,7 +128,7 @@ func instructionsFor(readOnly bool) string {
 //
 // The comparison anchors on via[0] (the original request), so every hop must
 // stay on the original host; a chain cannot be walked off-host one same-looking
-// hop at a time. It compares Hostname() only, ignoring scheme and port, so
+// hop at a time. The host check compares Hostname() only, ignoring scheme and port, so
 // same-host behaviours such as trailing-slash normalisation and an http->https
 // upgrade keep working. The match is an exact hostname (case-insensitive),
 // intentionally stricter than net/http's domain-or-subdomain rule: a redirect to
