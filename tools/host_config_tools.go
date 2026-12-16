@@ -133,7 +133,7 @@ func RegisterHostConfigTools(s *Registrar, client *centreon.Client, logger *slog
 
 	addTool(s, &mcp.Tool{
 		Name:        "centreon_host_template_list",
-		Description: "Retrieve a paginated list of host templates, the reusable blueprints that hosts inherit checks, macros, and settings from. Use this to find template IDs to pass in the templates field of centreon_host_create or to centreon_host_template_get, which returns one template's macros and parent templates; host templates cannot be created, updated, or deleted through this server. Supports page (default 1), limit (default 30, max 100), and name search, and returns stored configuration only. Read-only.",
+		Description: "Retrieve a paginated list of host templates, the reusable blueprints that hosts inherit checks, macros, and settings from. Use this to find template IDs to pass in the templates field of centreon_host_create or centreon_host_update, or to centreon_host_template_get, which returns one template's macros and parent templates; to define, change, or remove a template use centreon_host_template_create, centreon_host_template_update, or centreon_host_template_delete. Supports page (default 1), limit (default 30, max 100), and name search, and returns stored configuration only. Read-only.",
 		Annotations: readOnlyTool("List host templates"),
 	}, hostTemplateListHandler(client, logger))
 
@@ -142,6 +142,24 @@ func RegisterHostConfigTools(s *Registrar, client *centreon.Client, logger *slog
 		Description: "Fetch the stored configuration of a single host template by its numeric ID, including the custom macros defined on it (password values are null because Centreon never returns them) and its parent templates in the templates field. Use this to see what a template contributes to the hosts that inherit from it; to find template IDs use centreon_host_template_list. Requires id and returns configuration only. On a Centreon without the per-template detail route the tool reports it as unsupported on this Centreon version. Templates expose no notification recipients; for the effective recipients use centreon_notification_policy_host_get or centreon_notification_policy_service_get on a host or service. Read-only.",
 		Annotations: readOnlyTool("Get host template"),
 	}, hostTemplateGetHandler(client, logger))
+
+	addTool(s, &mcp.Tool{
+		Name:        "centreon_host_template_create",
+		Description: "Define a new host template, a reusable blueprint that hosts and other host templates inherit checks, macros, and settings from, with a name and an alias plus an optional check command and arguments, parent templates in inheritance order, categories, and macros, and return its numeric ID. Use this when rolling out a new template; to change one use centreon_host_template_update, to apply it to a host use the templates field of centreon_host_create or centreon_host_update, and to find existing templates use centreon_host_template_list. Requires name and a non-empty alias. Repeated template IDs are removed. The template stays configuration-only until pushed live with centreon_poller_apply. Writes to Centreon.",
+		Annotations: createTool("Create host template"),
+	}, hostTemplateCreateHandler(client, logger))
+
+	addTool(s, &mcp.Tool{
+		Name:        "centreon_host_template_update",
+		Description: "Modify selected fields of an existing host template such as name, alias, check command and arguments, check period, check intervals, parent templates, or categories, leaving unspecified fields untouched, and add, change, or remove its custom macros with setMacros and removeMacros. templates replaces the template's parents with the given host template IDs in inheritance order (find them with centreon_host_template_list), an empty list removes all of them, and repeated IDs are removed. categories replaces the categories you can see with the given host category IDs. Use this to edit a template created with centreon_host_template_create; to create one use that tool and to remove one use centreon_host_template_delete. Requires id, applies a partial update, and the change stays configuration-only until pushed live with centreon_poller_apply. Macro edits are merged into the macros defined directly on the template, so untouched macros and stored passwords are kept: setMacros matches names case-insensitively and needs a value only for a new macro or a new password, and removeMacros ignores a name that is not a direct macro (it may be inherited from a parent template). Centreon does not keep a direct macro whose value and password flag equal the inherited one, nor a non-password direct macro with an empty value that the check command defines, and removing a direct macro makes the inherited value, if any, effective. Centreon applies parent and check command changes before it compares macros, so in a call that also changes templates or checkCommandID, a direct macro equal to what the new parents or command provide is dropped. Macro edits first read the template and then write its full macro set, so a concurrent edit made between the read and the write can be overwritten, and they need the per-template detail route, which the other fields do not. Writes to Centreon.",
+		Annotations: updateTool("Update host template"),
+	}, hostTemplateUpdateHandler(client, logger))
+
+	addTool(s, &mcp.Tool{
+		Name:        "centreon_host_template_delete",
+		Description: "Permanently remove a host template by its numeric ID. Hosts and host templates that inherit from it lose it as a parent, so they stop inheriting its settings and macros, and its service template attachments are removed. Centreon refuses to delete a locked template (one shipped by a plugin pack). Use this to retire a template after moving hosts off it with centreon_host_update; to inspect it first use centreon_host_template_get. The deletion stays configuration-only until pushed live with centreon_poller_apply. Writes to Centreon.",
+		Annotations: deleteTool("Delete host template"),
+	}, hostTemplateDeleteHandler(client, logger))
 }
 
 // MacroInput represents a custom macro.
@@ -769,4 +787,183 @@ func hostTemplateGetHandlerFn(
 
 func hostTemplateGetHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
 	return hostTemplateGetHandlerFn(client.HostTemplates.Get, logger)
+}
+
+// CreateHostTemplateInput is the input for the centreon_host_template_create tool.
+type CreateHostTemplateInput struct {
+	Name             string       `json:"name"                       jsonschema:"Host template name"`
+	Alias            string       `json:"alias"                      jsonschema:"Host template alias. Centreon requires a non-empty alias"`
+	CheckCommandID   int          `json:"checkCommandID,omitempty"   jsonschema:"Check command ID"`
+	CheckCommandArgs []string     `json:"checkCommandArgs,omitempty" jsonschema:"Check command arguments, in $ARG1$, $ARG2$ order"`
+	Templates        []int        `json:"templates,omitempty"        jsonschema:"Parent host template IDs in inheritance order (the first wins). Repeated IDs are removed"`
+	Categories       []int        `json:"categories,omitempty"       jsonschema:"Host category IDs"`
+	Macros           []MacroInput `json:"macros,omitempty"           jsonschema:"Custom macros"`
+}
+
+// UpdateHostTemplateInput is the input for the centreon_host_template_update tool.
+type UpdateHostTemplateInput struct {
+	ID                  int       `json:"id"                            jsonschema:"Host template ID"`
+	Name                *string   `json:"name,omitempty"                jsonschema:"Host template name"`
+	Alias               *string   `json:"alias,omitempty"               jsonschema:"Host template alias; must not be empty"`
+	CheckCommandID      *int      `json:"checkCommandID,omitempty"      jsonschema:"Check command ID"`
+	CheckCommandArgs    *[]string `json:"checkCommandArgs,omitempty"    jsonschema:"Check command arguments, replacing the current ones"`
+	CheckTimeperiodID   *int      `json:"checkTimeperiodID,omitempty"   jsonschema:"Check time period ID"`
+	MaxCheckAttempts    *int      `json:"maxCheckAttempts,omitempty"    jsonschema:"Maximum check attempts"`
+	NormalCheckInterval *int      `json:"normalCheckInterval,omitempty" jsonschema:"Normal check interval"`
+	RetryCheckInterval  *int      `json:"retryCheckInterval,omitempty"  jsonschema:"Retry check interval"`
+	Templates           *[]int    `json:"templates,omitempty"           jsonschema:"Parent host template IDs that replace all current parents, in inheritance order. Repeated IDs are removed; an empty list removes every parent"`
+	Categories          *[]int    `json:"categories,omitempty"          jsonschema:"Host category IDs that replace the current categories"`
+
+	SetMacros    []SetMacroInput `json:"setMacros,omitempty"    jsonschema:"Macros to add or change on the template. Names match case-insensitively. A value is needed only for a new macro or a new password; omit it to keep what is stored"`
+	RemoveMacros []string        `json:"removeMacros,omitempty" jsonschema:"Names of macros defined directly on the template to remove, matched case-insensitively. A name that is not a direct macro is ignored"`
+}
+
+// hostTemplateCreateHandlerFn implements centreon_host_template_create. Name and
+// alias are checked first because Centreon requires both. Lists and macros stay nil
+// when the caller sent none, so the create body carries only what was asked for.
+func hostTemplateCreateHandlerFn(
+	create func(context.Context, centreon.CreateHostTemplateRequest) (int, error),
+	logger *slog.Logger,
+) func(ctx context.Context, req *mcp.CallToolRequest, in CreateHostTemplateInput) (*mcp.CallToolResult, any, error) {
+	return func(ctx context.Context, _ *mcp.CallToolRequest, in CreateHostTemplateInput) (*mcp.CallToolResult, any, error) {
+		ctx = centreon.WithToolName(ctx, "centreon_host_template_create")
+		logger.Info("centreon_host_template_create", "name", in.Name)
+		if err := validateTemplateNames(&in.Name, &in.Alias); err != nil {
+			logger.Error("failed: centreon_host_template_create", "error", err.Error(), "name", in.Name)
+			res, anyVal := errorResult("failed to create host template %q: %s", in.Name, err.Error())
+			return res, anyVal, nil
+		}
+		id, err := create(ctx, centreon.CreateHostTemplateRequest{
+			Name:             in.Name,
+			Alias:            in.Alias,
+			CheckCommandID:   in.CheckCommandID,
+			CheckCommandArgs: in.CheckCommandArgs,
+			Categories:       optionalIDs(in.Categories),
+			Templates:        optionalIDs(in.Templates),
+			Macros:           optionalMacros(in.Macros),
+		})
+		if err != nil {
+			reason := redact.Reason(err)
+			logger.Error("failed: centreon_host_template_create", "error", reason, "name", in.Name)
+			res, anyVal := errorResult("failed to create host template %q: %s", in.Name, reason)
+			return res, anyVal, nil
+		}
+		res, anyVal := successResult(logger, "centreon_host_template_create", "Created host template with ID %d", id)
+		return res, anyVal, nil
+	}
+}
+
+func hostTemplateCreateHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in CreateHostTemplateInput) (*mcp.CallToolResult, any, error) {
+	return hostTemplateCreateHandlerFn(client.HostTemplates.Create, logger)
+}
+
+// hostTemplateUpdateRouteMsg is the fixed reason when a macro edit cannot read the template.
+const hostTemplateUpdateRouteMsg = "editing macros requires a Centreon version with GET /configuration/hosts/templates/{id}; nothing was changed"
+
+// buildUpdateHostTemplateRequest maps the input fields to the client request. It
+// never sets Macros (that is the merge's decision) and never sets IsLocked, which
+// Centreon's PATCH schema rejects. A list field is set only when the caller sent
+// it: a pointer to a nil slice would go out as [] and clear the field (client
+// host_templates.go Update at v2.6.0).
+func buildUpdateHostTemplateRequest(in *UpdateHostTemplateInput) centreon.UpdateHostTemplateRequest {
+	req := centreon.UpdateHostTemplateRequest{
+		Name:                in.Name,
+		Alias:               in.Alias,
+		CheckCommandID:      in.CheckCommandID,
+		CheckTimeperiodID:   in.CheckTimeperiodID,
+		MaxCheckAttempts:    in.MaxCheckAttempts,
+		NormalCheckInterval: in.NormalCheckInterval,
+		RetryCheckInterval:  in.RetryCheckInterval,
+		CheckCommandArgs:    in.CheckCommandArgs,
+	}
+	if in.Templates != nil {
+		t := dedupeIDs(*in.Templates)
+		req.Templates = &t
+	}
+	if in.Categories != nil {
+		c := dedupeIDs(*in.Categories)
+		req.Categories = &c
+	}
+	return req
+}
+
+// hostTemplateUpdateHandlerFn implements centreon_host_template_update with the same
+// macro flow as hostUpdateHandlerFn: read the template's direct macros, merge, send
+// the full list only when it changed, and write nothing when the read or the merge
+// fails. A blank name or alias is refused before any read. getDetail and update are
+// injected for testing.
+//
+// At Centreon develop 9165df980c the parent step of this use case only deletes and
+// re-adds the template's parent links (PartialUpdateHostTemplate.php:554-581) and
+// the use case references no service repository, unlike the host use case's
+// cleanServicesFromRemovedTemplates call (PartialUpdateHost.php:588, under
+// centreon/src/Core/Host/Application/UseCase/PartialUpdateHost). Other versions are
+// NOT MEASURED.
+func hostTemplateUpdateHandlerFn(
+	getDetail func(context.Context, int) (*centreon.HostTemplateDetail, error),
+	update func(context.Context, int, centreon.UpdateHostTemplateRequest) error,
+	logger *slog.Logger,
+) func(ctx context.Context, req *mcp.CallToolRequest, in UpdateHostTemplateInput) (*mcp.CallToolResult, any, error) {
+	return func(ctx context.Context, _ *mcp.CallToolRequest, in UpdateHostTemplateInput) (*mcp.CallToolResult, any, error) {
+		ctx = centreon.WithToolName(ctx, "centreon_host_template_update")
+		logger.Info("centreon_host_template_update", "id", in.ID, "setMacros", len(in.SetMacros), "removeMacros", len(in.RemoveMacros))
+		if err := validateTemplateNames(in.Name, in.Alias); err != nil {
+			logger.Error("failed: centreon_host_template_update", "error", err.Error(), "id", in.ID)
+			res, anyVal := errorResult("failed to update host template %d: %s", in.ID, err.Error())
+			return res, anyVal, nil
+		}
+		req := buildUpdateHostTemplateRequest(&in)
+		edit := macroEditCall{tool: "centreon_host_template_update", kind: "host template", id: in.ID, routeMsg: hostTemplateUpdateRouteMsg, set: in.SetMacros, remove: in.RemoveMacros}
+		plan, fail := edit.run(ctx, logger, func(ctx context.Context) ([]centreon.Macro, error) {
+			detail, err := getDetail(ctx, in.ID)
+			if err != nil {
+				return nil, err
+			}
+			return toMacros(detail.Macros), nil
+		})
+		if fail != nil {
+			return fail, nil, nil
+		}
+		if plan.changed {
+			req.Macros = &plan.merged
+		}
+		if plan.requested && !plan.changed && req == (centreon.UpdateHostTemplateRequest{}) {
+			res, anyVal := successResult(logger, "centreon_host_template_update", "No changes for host template %d%s", in.ID, edit.notes(&plan))
+			return res, anyVal, nil
+		}
+		if err := update(ctx, in.ID, req); err != nil {
+			reason := redact.Reason(err)
+			logger.Error("failed: centreon_host_template_update", "error", reason, "id", in.ID)
+			res, anyVal := errorResult("failed to update host template %d: %s", in.ID, reason)
+			return res, anyVal, nil
+		}
+		res, anyVal := successResult(logger, "centreon_host_template_update", "Updated host template %d%s", in.ID, edit.notes(&plan))
+		return res, anyVal, nil
+	}
+}
+
+func hostTemplateUpdateHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in UpdateHostTemplateInput) (*mcp.CallToolResult, any, error) {
+	return hostTemplateUpdateHandlerFn(client.HostTemplates.Get, client.HostTemplates.Update, logger)
+}
+
+func hostTemplateDeleteHandlerFn(
+	fn func(context.Context, int) error,
+	logger *slog.Logger,
+) func(ctx context.Context, req *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
+	return func(ctx context.Context, _ *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
+		ctx = centreon.WithToolName(ctx, "centreon_host_template_delete")
+		logger.Info("centreon_host_template_delete", "id", in.ID)
+		if err := fn(ctx, in.ID); err != nil {
+			reason := redact.Reason(err)
+			logger.Error("failed: centreon_host_template_delete", "error", reason, "id", in.ID)
+			res, anyVal := errorResult("failed to delete host template %d: %s", in.ID, reason)
+			return res, anyVal, nil
+		}
+		res, anyVal := successResult(logger, "centreon_host_template_delete", "Deleted host template %d", in.ID)
+		return res, anyVal, nil
+	}
+}
+
+func hostTemplateDeleteHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
+	return hostTemplateDeleteHandlerFn(client.HostTemplates.Delete, logger)
 }

@@ -18,9 +18,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   host's services that use service templates only a removed template linked,
   including services created by hand; Centreon 25.10 does not.
 
+- `centreon_host_template_create`, `centreon_host_template_update`,
+  `centreon_host_template_delete` and the three service template equivalents
+  (`centreon_service_template_create`, `_update`, `_delete`). Creating a template
+  needs a name and a non-empty alias. Updating one merges `setMacros` and
+  `removeMacros` into its direct macros the way `centreon_host_update` and
+  `centreon_service_update` do, and `templates` (host templates) or
+  `hostTemplates` (service templates) replaces the parents or linked host
+  templates in the given order, with an empty list removing all of them.
+  Deleting a locked service template fails with HTTP 500 in Centreon, and
+  the tool says so instead of reporting an outage.
+
 ### Changed
 
-- Updated `centreon-go-client` to v2.5.0.
+- Updated `centreon-go-client` to v2.6.0.
 - The MCP Go SDK is updated to v1.9.1, along with the indirect
   `github.com/google/jsonschema-go`, `golang.org/x/sys` and
   `golang.org/x/tools` modules.
