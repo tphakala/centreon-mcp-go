@@ -138,9 +138,9 @@ func instructionsFor(readOnly bool) string {
 // original header to the redirect target and strips only Authorization, Cookie
 // and the like, and only across domains (net/http/client.go:700-705, go1.27.5),
 // so following an https->http hop would send X-AUTH-TOKEN, and on a 307 or 308
-// the request body, in cleartext (CWE-319). The check compares each target against via[0], so a later hop
-// cannot drop to http either. A chain that started on http is left alone: the
-// operator configured cleartext.
+// the request body, in cleartext (CWE-319). The check compares each target
+// against via[0], so a later hop cannot drop to http either. A chain that
+// started on http is left alone: the operator configured cleartext.
 //
 // net/http invokes CheckRedirect only while following a redirect, so via always
 // holds at least the original request; the len(via)==0 guard is defensive
