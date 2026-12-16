@@ -14,7 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `centreon_host_update` takes `templates`, which replaces the host's templates
   in the given order (repeated IDs are dropped, an empty list removes all of
   them), and `centreon_service_update` takes `serviceTemplateID`, which moves
-  the service to another service template.
+  the service to another service template. Centreon develop also deletes the
+  host's services that use service templates only a removed template linked,
+  including services created by hand; Centreon 25.10 does not.
 
 ### Changed
 
