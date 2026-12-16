@@ -493,6 +493,7 @@ type serviceUpdateCase struct {
 	wantUpdate bool
 	wantError  bool
 	wantText   string
+	check      func(t *testing.T, req *centreon.UpdateServiceRequest)
 }
 
 func runServiceUpdateCase(t *testing.T, tc *serviceUpdateCase) {
@@ -510,6 +511,9 @@ func runServiceUpdateCase(t *testing.T, tc *serviceUpdateCase) {
 		updates++
 		if req.Macros != nil {
 			t.Errorf("Macros = %+v, want nil", req.Macros)
+		}
+		if tc.check != nil {
+			tc.check(t, req)
 		}
 		return nil
 	}
@@ -554,6 +558,19 @@ func TestServiceUpdateHandlerFn_NoPatchCases(t *testing.T) {
 			wantGet:    true,
 			wantUpdate: true,
 			wantText:   "Updated service 9",
+		},
+		{
+			name:       "an unchanged macro edit still sends the service template",
+			in:         UpdateServiceInput{ID: 9, ServiceTemplateID: new(42), SetMacros: []SetMacroInput{{Name: "A", Value: new("1")}}},
+			wantGet:    true,
+			wantUpdate: true,
+			wantText:   "Updated service 9",
+			check: func(t *testing.T, req *centreon.UpdateServiceRequest) {
+				t.Helper()
+				if req.ServiceTemplateID == nil || *req.ServiceTemplateID != 42 {
+					t.Errorf("ServiceTemplateID = %v, want 42 to be sent", req.ServiceTemplateID)
+				}
+			},
 		},
 		{
 			name:       "comment only does not read",
