@@ -3,13 +3,17 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tphakala/centreon-mcp-go/v2/internal/redact"
 )
 
 // leakMarker is the password planted in a mis-parsed host URL across these
@@ -145,5 +149,39 @@ func TestGatewayServer_AuthFailureLogRedactsError(t *testing.T) {
 	}
 	if hostVal, _ := rec["host"].(string); strings.Contains(hostVal, leakMarker) {
 		t.Errorf("auth-failure host attribute leaked credential (CWE-532): %q", hostVal)
+	}
+}
+
+// TestNoCrossHostRedirect_WrapsSentinel pins that each refusal wraps its redact
+// sentinel, so redact.Reason still classifies it once http.Client.Do has wrapped
+// it in a *url.Error. Matching the error text alone passes even when the wrap is
+// lost, because the text comes from the sentinel; Reason would then fall through
+// to its *url.Error branch and report "network error".
+func TestNoCrossHostRedirect_WrapsSentinel(t *testing.T) {
+	t.Parallel()
+
+	origin := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://centreon.example.com/login", http.NoBody)
+	tests := []struct {
+		name       string
+		target     string
+		sentinel   error
+		wantReason string
+	}{
+		{"https downgrade", "http://centreon.example.com/api", redact.ErrInsecureRedirect, "https to http redirect refused"},
+		{"cross-host", "https://evil.example.com/api", redact.ErrCrossHostRedirect, "cross-host redirect refused"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			target := httptest.NewRequestWithContext(t.Context(), http.MethodGet, tt.target, http.NoBody)
+			err := noCrossHostRedirect(target, []*http.Request{origin})
+			if !errors.Is(err, tt.sentinel) {
+				t.Fatalf("noCrossHostRedirect(%s) = %v, want an error wrapping %v", tt.target, err, tt.sentinel)
+			}
+			if got := redact.Reason(&url.Error{Op: "Get", URL: tt.target, Err: err}); got != tt.wantReason {
+				t.Errorf("redact.Reason(*url.Error wrapping %v) = %q, want %q", err, got, tt.wantReason)
+			}
+		})
 	}
 }

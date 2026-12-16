@@ -27,6 +27,24 @@ import (
 // classify a refused cross-host redirect without importing the guard's package.
 var ErrCrossHostRedirect = errors.New("refusing cross-host redirect")
 
+// ErrInsecureRedirect is the sentinel the redirect guard wraps when it refuses
+// a redirect from https to a non-https URL, so Reason can classify it the same
+// way.
+var ErrInsecureRedirect = errors.New("refusing https downgrade redirect")
+
+// sentinelReasons maps sentinel errors to their fixed descriptions. Reason
+// checks them in order, before any concrete error type.
+var sentinelReasons = []struct {
+	err    error
+	reason string
+}{
+	{context.Canceled, "request cancelled"},
+	{context.DeadlineExceeded, "request timed out"},
+	{ErrCrossHostRedirect, "cross-host redirect refused"},
+	{ErrInsecureRedirect, "https to http redirect refused"},
+	{centreon.ErrUnsupportedListOption, "search or list option not supported by this Centreon version"},
+}
+
 // Reason maps err to a short, fixed description safe for logs and MCP tool
 // responses. The hard invariant that makes it fail closed: it never copies a
 // string field out of the error chain. It calls no err.Error(), and reads no
@@ -38,17 +56,13 @@ var ErrCrossHostRedirect = errors.New("refusing cross-host redirect")
 // fail-closed default rather than leaking, and adding a leak takes a deliberate
 // edit that reads a string field, not an omission.
 func Reason(err error) string {
-	switch {
-	case err == nil:
+	if err == nil {
 		return ""
-	case errors.Is(err, context.Canceled):
-		return "request cancelled"
-	case errors.Is(err, context.DeadlineExceeded):
-		return "request timed out"
-	case errors.Is(err, ErrCrossHostRedirect):
-		return "cross-host redirect refused"
-	case errors.Is(err, centreon.ErrUnsupportedListOption):
-		return "search or list option not supported by this Centreon version"
+	}
+	for _, s := range sentinelReasons {
+		if errors.Is(err, s.err) {
+			return s.reason
+		}
 	}
 
 	// Concrete upstream and network types first, so a *net.DNSError wrapped in a

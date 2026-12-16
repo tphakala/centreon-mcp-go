@@ -46,6 +46,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A Centreon request that started on `https` no longer follows a same-host
+  redirect to `http`. Such a redirect sent the session token (and, on a 307 or
+  308 redirect, the request body) in cleartext; the request now fails with
+  `refusing https downgrade redirect`.
 - An integer tool argument written in fractional or exponent form, such as
   `"page": 2.0` or `"limit": 1e1`, works again. Since v2.0.0 such a call
   failed with a JSON unmarshal error.

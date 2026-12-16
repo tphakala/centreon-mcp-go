@@ -59,6 +59,11 @@ func TestReason(t *testing.T) {
 			"cross-host redirect refused",
 		},
 		{
+			"https downgrade redirect",
+			fmt.Errorf("outer: %w", fmt.Errorf("%w from %q to %q", redact.ErrInsecureRedirect, "https", "http")),
+			"https to http redirect refused",
+		},
+		{
 			"api error drops message",
 			&centreon.APIError{HTTPStatus: 401, Message: "login as " + user + ":" + secret},
 			"centreon API error (HTTP 401)",

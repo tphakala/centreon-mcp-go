@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/tphakala/centreon-mcp-go/v2/internal/redact"
 )
 
 // credentialProbeRoute is the fake-Centreon route checkCredentials and
@@ -1019,8 +1021,9 @@ func TestGatewayServer_ToolResponseReportsRedactedHost(t *testing.T) {
 
 // TestNoCrossHostRedirect pins the redirect policy directly: redirects that stay
 // on the original request host are allowed (so trailing-slash normalisation,
-// http->https upgrade, and same-host port changes keep working), and a redirect
-// to a different host is refused. The anchor is the ORIGINAL request (via[0]),
+// http->https upgrade, and same-host port changes keep working), a redirect
+// to a different host is refused, and a chain that started on https may not
+// drop to http. The anchor is the ORIGINAL request (via[0]),
 // not the previous hop, so a chain cannot be walked off the original host one
 // same-looking hop at a time.
 func TestNoCrossHostRedirect(t *testing.T) {
@@ -1051,6 +1054,11 @@ func TestNoCrossHostRedirect(t *testing.T) {
 		// substring check on the URL would be fooled by the userinfo; Hostname()
 		// returns the real host, so the guard must still refuse.
 		{"userinfo in the target does not spoof the host", "http://centreon.example.com@evil.example.com/", []*http.Request{req("http://centreon.example.com/login")}, "cross-host redirect"},
+		{"https to https on same host is allowed", "https://centreon.example.com/api", []*http.Request{req("https://centreon.example.com/login")}, ""},
+		{"https to http on same host is refused", "http://centreon.example.com/api", []*http.Request{req("https://centreon.example.com/login")}, "https downgrade redirect"},
+		// Anchored on via[0]: the previous hop is already http, so a previous-hop
+		// check would allow this; the chain started on https, so it is refused.
+		{"https downgrade is anchored on the original request", "http://centreon.example.com/b", []*http.Request{req("https://centreon.example.com/login"), req("http://centreon.example.com/a")}, "https downgrade redirect"},
 	}
 
 	for _, tt := range tests {
@@ -1199,6 +1207,9 @@ func TestNewHTTPClient_BlocksCrossHostRedirect(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "cross-host redirect") {
 		t.Errorf("want a cross-host redirect error, got: %v", err)
+	}
+	if got := redact.Reason(err); got != "cross-host redirect refused" {
+		t.Errorf("redact.Reason(%v) = %q, want %q", err, got, "cross-host redirect refused")
 	}
 }
 
