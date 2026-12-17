@@ -4,6 +4,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -606,6 +607,14 @@ func TestValidateHostScheme(t *testing.T) {
 		{"port 65536 rejected", "https://centreon.example.com:65536", false, "port outside 1-65535", ""},
 		{"overflowing port rejected", "https://centreon.example.com:99999999999999999999", false, "port outside 1-65535", ""},
 		{"numeric password parsed as a port is rejected without echoing it", "https://admin:99999/sekret@centreon.example.com", false, "port outside 1-65535", "99999"},
+		// These pin the reachability argument in maskAuthorityPassword's doc and in the
+		// #68/#75 rationale: a digit-encoded delimiter never passes validation, while an
+		// encoded userinfo colon with a raw '@' does and so reaches every log line. They
+		// depend partly on url.Parse, on purpose: a Go change there would falsify the
+		// rationale too.
+		{"digit-encoded delimiter rejected", "https://admin:sekret%25%34%30centreon.example.com", false, "invalid port after host", "sekret"},
+		{"encoded userinfo colon with a raw delimiter accepted", "https://admin%3Asekret@centreon.example.com", false, "", ""},
+		{"encoded userinfo colon with an encoded delimiter rejected", "https://admin%3Asekret%40centreon.example.com", false, "invalid percent-escape", "sekret"},
 	}
 
 	for _, tt := range tests {
@@ -855,8 +864,9 @@ func TestSafeHost(t *testing.T) {
 		// credential delimiter precedes the colon, which is where the port colon and
 		// the real credential both live.
 		{"fails closed on an encoded separator inside a bracketed span before a port", "https://[::1%3Asekret]@centreon.example.com:8443/x%25%34%30", "https://xxxxx"},
-		// Control isolating the cause to the colon: encoding a character in the
-		// USERNAME changes nothing, because the separator is still raw.
+		// The separator here is raw, so this shows that encoding a username character
+		// alone does not trigger the fail-closed path. It does not pin the
+		// encoded-separator guards: a guard that ignored encoded colons leaves it green.
 		{"masks normally when only a username character is encoded", "https://ad%6Din:sekret@centreon.example.com", "https://admin:xxxxx@centreon.example.com"},
 		// A userinfo with no colon in any encoding has no password span, so it is left
 		// alone. This is the row that stops the encoded-colon guard from turning every
@@ -866,10 +876,13 @@ func TestSafeHost(t *testing.T) {
 		// is normalisation of a username, not a leak: no colon means no password span.
 		{"leaves a username-only userinfo with an encoded character intact", "https://us%65r@centreon.example.com", "https://user@centreon.example.com"},
 		// Issue #59 item 5: pins lastAtDelimiter's last-'@'-wins rule through the one
-		// path that can never migrate to url.Redacted or the reparse. The "%zz" forces
-		// url.Parse to fail and the second '@' makes safeHost skip the reparse, so only
-		// the textual masker can produce this output. Swapping LastIndexByte for
-		// IndexByte in lastAtDelimiter yields ".../a:xxxxx@c@d" instead.
+		// path that can never migrate to url.Redacted or the reparse. What is distinct
+		// about this row is that url.Parse rejects the input outright (the "%zz"), so
+		// the textual masker is reached from the parse-error branch rather than after a
+		// parse whose result is rejected downstream, and the second '@' makes safeHost
+		// skip the reparse. Swapping LastIndexByte for IndexByte in lastAtDelimiter
+		// yields ".../a:xxxxx@c@d" here; several other rows of this table with two
+		// '@' also fail under that swap.
 		{"masks to the last raw @ in an unparseable URL", "https://host/%zz/a:b@c@d", "https://host/%zz/a:xxxxx@d"},
 		// Issue #59 item 6: pins the scheme-less reparse block. Deleting it drops
 		// safeHost to the textual masker, which cannot canonicalise the host, so the
@@ -1312,18 +1325,22 @@ func TestRedactedHostPlaceholderLiteral(t *testing.T) {
 // position, rebuilding the string each time; that was measured at 1.15GB allocated
 // per call on a 64KB nested input, roughly 17500x the input (issue #62). safeHost
 // now decodes the whole span a fixed number of times instead, so allocation is a
-// small multiple of the input at ANY nesting depth. Both cases below measure 7.9x;
-// the 20x bound is deliberately loose so machine and Go-version differences cannot
-// flake it. Replacing maxDecodeRounds in decodesToContain with an unbounded loop is
-// the change this is meant to catch, and doing so measures 17632x (1.156GB on a
-// 64KB input), reproducing the issue #62 figure almost exactly.
-// Deliberately NOT t.Parallel: testing.Benchmark derives AllocedBytesPerOp from
-// process-wide runtime.MemStats deltas, so every allocation a concurrently running
-// parallel test makes inside the benchmark window is charged to this one. Measured
-// under the CI command (go test -race ./...) with t.Parallel on, the ratio rose
-// from 7.9x to 15.5x against the 20x bound, which a slower runner would push over.
-// Serial, it measures 7.88x with no run-to-run spread.
+// small multiple of the input at ANY nesting depth. Both cases below measure about
+// 7.9x; the 20x bound is deliberately loose so machine and Go-version differences
+// cannot flake it. Replacing the maxDecodeRounds bound in decodeUntil with an
+// unbounded loop is the change this is meant to catch; before the two decode loops
+// were merged that measured 17632x (1.156GB on a 64KB input), reproducing the issue
+// #62 figure almost exactly.
+//
+// The allocation is the TotalAlloc delta of a fixed number of calls, so the cost does
+// not depend on -benchtime. Deliberately NOT t.Parallel: MemStats is process-wide,
+// so every allocation a concurrently running parallel test makes inside the
+// measured window is charged to this one. With the earlier testing.Benchmark
+// measurement and t.Parallel on, the ratio rose from 7.9x to 15.5x against the 20x
+// bound under the CI command (go test -race ./...), which a slower runner would push
+// over. Serial, it measured 7.88x with no run-to-run spread.
 func TestSafeHostBoundsAllocationOnNestedEscapes(t *testing.T) {
+	const allocRuns = 10
 	cases := []struct {
 		name string
 		host string
@@ -1339,26 +1356,26 @@ func TestSafeHostBoundsAllocationOnNestedEscapes(t *testing.T) {
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
-			var got string
-			//nolint:thelper // this is the benchmark body itself, not a helper.
-			res := testing.Benchmark(func(b *testing.B) {
-				b.ReportAllocs()
-				for b.Loop() {
-					got = safeHost(tt.host)
-				}
-			})
-			// Positive control: a benchmark that never ran would report 0 B/op and pass
-			// the bound vacuously.
-			if res.N == 0 || got == "" {
-				t.Fatalf("benchmark did not run (N=%d, output %q)", res.N, got)
+			got := safeHost(tt.host) // warm-up, outside the measured window
+			runtime.GC()
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			for range allocRuns {
+				got = safeHost(tt.host)
+			}
+			runtime.ReadMemStats(&after)
+			perOp := (after.TotalAlloc - before.TotalAlloc) / allocRuns
+			// Positive control: a loop that measured nothing would pass the bound
+			// vacuously.
+			if perOp == 0 || got == "" {
+				t.Fatalf("nothing was measured (%d B/op, output %q)", perOp, got)
 			}
 			if strings.Contains(got, "secret") {
 				t.Errorf("safeHost leaked the password on %s: %.80q", tt.name, got)
 			}
-			if limit := int64(len(tt.host)) * 20; res.AllocedBytesPerOp() > limit {
+			if limit := uint64(len(tt.host)) * 20; perOp > limit {
 				t.Errorf("safeHost allocated %d B/op on a %d byte input (%.1fx), want at most %d B/op",
-					res.AllocedBytesPerOp(), len(tt.host),
-					float64(res.AllocedBytesPerOp())/float64(len(tt.host)), limit)
+					perOp, len(tt.host), float64(perOp)/float64(len(tt.host)), limit)
 			}
 		})
 	}
