@@ -372,14 +372,7 @@ func runHTTP(ctx context.Context, cfg *Config, logger *slog.Logger, httpClient *
 		}
 	}
 
-	getServer := func(r *http.Request) *mcp.Server {
-		if !gatewayMode(cfg) {
-			return buildServer(sharedClient, logger, envDisplayHost, cfg.ReadOnly)
-		}
-		return gatewayServer(r, cfg, tokenCache, logger, httpClient)
-	}
-
-	mcpHandler := newMCPHandler(getServer, logger, cfg.SessionTimeout)
+	mcpHandler := newMCPHandler(serverSource(cfg, sharedClient, envDisplayHost, tokenCache, logger, httpClient), logger, cfg.SessionTimeout)
 
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", mcpHandler)
@@ -504,6 +497,28 @@ func newMCPHandler(build func(*http.Request) *mcp.Server, logger *slog.Logger, s
 		MaxRequestBodyBytes: maxRequestBodyBytes,
 		SessionTimeout:      sessionTimeout,
 	})
+}
+
+// envServerBuiltMsg is logged once when serverSource builds the env-mode server.
+const envServerBuiltMsg = "mcp: built the env-mode server once; every session shares it"
+
+// serverSource returns the build callback newMCPHandler calls for each
+// session-creating request. In env mode every session would get an identical
+// server (one shared client, one display host, one read-only setting), so the
+// server and its tool registry are built once here and returned for every
+// session, and the build is logged once at Info (envServerBuiltMsg); go-sdk
+// documents that getServer may return the same server many times
+// (mcp/streamable.go:285-287, v1.9.1). In gateway mode each session is still
+// built from its own request headers by gatewayServer (#94).
+func serverSource(cfg *Config, sharedClient *centreon.Client, envDisplayHost string, tokenCache *TokenCache, logger *slog.Logger, httpClient *http.Client) func(*http.Request) *mcp.Server {
+	if !gatewayMode(cfg) {
+		srv := buildServer(sharedClient, logger, envDisplayHost, cfg.ReadOnly)
+		logger.Info(envServerBuiltMsg)
+		return func(*http.Request) *mcp.Server { return srv }
+	}
+	return func(r *http.Request) *mcp.Server {
+		return gatewayServer(r, cfg, tokenCache, logger, httpClient)
+	}
 }
 
 // gatewayServer creates an MCP server from gateway headers. It runs once per
