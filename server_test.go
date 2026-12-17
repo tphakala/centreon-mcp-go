@@ -207,6 +207,75 @@ func TestGatewayServer_RejectsOversizedHostHeader(t *testing.T) {
 	}
 }
 
+// TestGatewayServer_RejectsOversizedCredentialHeaders pins issue #95: the gateway
+// credential headers (token, username, password) are hashed into the cache key
+// and sent to Centreon, so each is capped at maxCredentialHeaderBytes before any
+// of that. An oversized value must produce no request to Centreon and must never
+// be logged; a value exactly at the cap must still reach Centreon.
+func TestGatewayServer_RejectsOversizedCredentialHeaders(t *testing.T) {
+	t.Parallel()
+
+	const marker = "oversized-credential-marker-must-not-be-logged"
+	pad := func(n int) string { return marker + strings.Repeat("x", n-len(marker)) }
+
+	tests := []struct {
+		name      string
+		header    string
+		value     string
+		wantReach bool
+	}{
+		{"token over the cap", "X-Centreon-Token", pad(maxCredentialHeaderBytes + 1), false},
+		{"token at the cap", "X-Centreon-Token", pad(maxCredentialHeaderBytes), true},
+		{"username over the cap", "X-Centreon-Username", pad(maxCredentialHeaderBytes + 1), false},
+		{"username at the cap", "X-Centreon-Username", pad(maxCredentialHeaderBytes), true},
+		{"password over the cap", "X-Centreon-Password", pad(maxCredentialHeaderBytes + 1), false},
+		{"password at the cap", "X-Centreon-Password", pad(maxCredentialHeaderBytes), true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var hits atomic.Int32
+			fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				hits.Add(1)
+				writeJSON(t, w, map[string]any{})
+			}))
+			defer fake.Close()
+
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/mcp", http.NoBody)
+			r.Header.Set("X-Centreon-Host", fake.URL)
+			switch tt.header {
+			case "X-Centreon-Token":
+			case "X-Centreon-Username":
+				r.Header.Set("X-Centreon-Password", "pw")
+			default:
+				r.Header.Set("X-Centreon-Username", "admin")
+			}
+			r.Header.Set(tt.header, tt.value)
+
+			var buf bytes.Buffer
+			logger := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			cfg := &Config{AllowHTTP: true, AllowedHosts: []string{fake.URL}}
+			srv := gatewayServer(r, cfg, NewTokenCache(time.Minute), logger, nil)
+
+			out := buf.String()
+			if strings.Contains(out, marker) {
+				t.Errorf("header value must never be logged, got: %s", out)
+			}
+			tooLong := strings.Contains(out, tt.header+" header too long")
+			if tt.wantReach {
+				if tooLong || hits.Load() == 0 {
+					t.Errorf("a value at the cap must reach Centreon: tooLong=%v hits=%d log=%s", tooLong, hits.Load(), out)
+				}
+				return
+			}
+			if srv != nil || !tooLong || hits.Load() != 0 {
+				t.Errorf("oversized %s: server=%v tooLong=%v hits=%d (want nil, true, 0) log=%s", tt.header, srv != nil, tooLong, hits.Load(), out)
+			}
+		})
+	}
+}
+
 // TestRunHTTP_RejectsOversizedRequestHeaders pins issue #76: runHTTP must set
 // MaxHeaderBytes so the server answers a request whose headers exceed the cap with
 // 431 instead of buffering up to Go's 1 MiB default. The oversize is placed in a
@@ -634,6 +703,65 @@ func TestDrainAndLogout_LogsOutEveryCachedTokenAndEmptiesCache(t *testing.T) {
 	}
 	if n := len(cache.entries); n != 0 {
 		t.Errorf("drainAndLogout should empty the cache, %d entries remain", n)
+	}
+}
+
+// TestDrainAndLogout_SkipsValidatedCallerTokens pins that the shutdown drain
+// treats the empty-token sentinel entries that validateGatewayToken stores for
+// caller-owned API tokens as nothing to do: they are never logged out and not
+// counted in the "token cache drained" line, which is not written at all when
+// no real session was cached.
+func TestDrainAndLogout_SkipsValidatedCallerTokens(t *testing.T) {
+	tests := []struct {
+		name       string
+		realTokens []string
+		wantCount  string // substring of the log line; "" means no drain line
+	}{
+		{"mixed real and caller entries", []string{"tok-1", "tok-2"}, `"count":2`},
+		{"caller entries only", nil, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var seen []string
+			mux := http.NewServeMux()
+			mux.HandleFunc("GET /centreon/api/latest/logout", func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				seen = append(seen, r.Header.Get("X-AUTH-TOKEN"))
+				mu.Unlock()
+				w.WriteHeader(http.StatusOK)
+			})
+			srv := httptest.NewServer(mux)
+			defer srv.Close()
+
+			cache := newTokenCache(50*time.Minute, 10)
+			for i, tok := range tt.realTokens {
+				cache.Set(srv.URL, "admin", fmt.Sprintf("p%d", i), tok)
+			}
+			// The sentinel validateGatewayToken writes for a caller-supplied token.
+			cache.Set(srv.URL, "", "caller-tok", "")
+
+			var buf bytes.Buffer
+			logger := slog.New(slog.NewJSONHandler(&buf, nil))
+			drainAndLogout(t.Context(), cache, logger, nil)
+
+			mu.Lock()
+			defer mu.Unlock()
+			slices.Sort(seen)
+			if !slices.Equal(seen, tt.realTokens) {
+				t.Errorf("logout saw tokens %q, want %q", seen, tt.realTokens)
+			}
+			out := buf.String()
+			if tt.wantCount == "" {
+				if strings.Contains(out, "token cache drained") {
+					t.Errorf("no session was cached, but the drain line was written: %s", out)
+				}
+				return
+			}
+			if !strings.Contains(out, tt.wantCount) {
+				t.Errorf("drain line should contain %s, got: %s", tt.wantCount, out)
+			}
+		})
 	}
 }
 
@@ -1865,8 +1993,9 @@ func initSession(t *testing.T, url string) string {
 	return id
 }
 
-// inMemoryToolCount returns how many tools s lists over an in-memory session.
-func inMemoryToolCount(t *testing.T, s *mcp.Server) int {
+// inMemoryToolNames returns the names of the tools s lists over an in-memory
+// session, following pagination.
+func inMemoryToolNames(t *testing.T, s *mcp.Server) []string {
 	t.Helper()
 	ctx := t.Context()
 	clientTransport, serverTransport := mcp.NewInMemoryTransports()
@@ -1881,11 +2010,20 @@ func inMemoryToolCount(t *testing.T, s *mcp.Server) int {
 		t.Fatalf("client connect: %v", err)
 	}
 	t.Cleanup(func() { _ = cs.Close() })
-	res, err := cs.ListTools(ctx, nil)
-	if err != nil {
-		t.Fatalf("list tools: %v", err)
+	var names []string
+	for tool, err := range cs.Tools(ctx, nil) {
+		if err != nil {
+			t.Fatalf("list tools: %v", err)
+		}
+		names = append(names, tool.Name)
 	}
-	return len(res.Tools)
+	return names
+}
+
+// inMemoryToolCount returns how many tools s lists over an in-memory session.
+func inMemoryToolCount(t *testing.T, s *mcp.Server) int {
+	t.Helper()
+	return len(inMemoryToolNames(t, s))
 }
 
 // mcpTestServer is a running newMCPHandler test server.

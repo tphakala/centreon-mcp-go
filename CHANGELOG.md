@@ -85,6 +85,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   each with Centreon's default `interval_length`) instead of seconds, and
   `centreon_host_template_update` and `centreon_service_template_update` now
   state the same unit.
+- A host URL whose port is outside 1-65535, such as
+  `https://centreon.example.com:0` or `:99999`, is rejected in `CENTREON_HOST`,
+  `CENTREON_ALLOWED_HOSTS` and the gateway `X-Centreon-Host` header, the same
+  range `MCP_HTTP_PORT` already enforces.
+- In gateway mode, an `X-Centreon-Token`, `X-Centreon-Username` or
+  `X-Centreon-Password` header longer than 4096 bytes is rejected before it is
+  hashed or sent to Centreon, the way an oversized `X-Centreon-Host` already is.
+- The gateway shutdown log line `gateway: token cache drained` counts only the
+  cached sessions it logs out. Caller tokens that were only validated are no
+  longer counted, and the line is not written when there was no session to log
+  out.
 
 ## [2.1.0] - 2026-12-11
 
