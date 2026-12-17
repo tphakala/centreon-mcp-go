@@ -957,14 +957,18 @@ func isHexDigit(c byte) bool {
 // alphabet, so a letter's value is its distance from that letter plus this.
 const decimalDigits = 10
 
+// unhexDigit returns the value of the hex digit c. c must be a hex digit: the only
+// caller, decodeLenient, calls it after isEscapeAt has validated both digits.
 func unhexDigit(c byte) byte {
 	switch {
 	case c >= '0' && c <= '9':
 		return c - '0'
 	case c >= 'a' && c <= 'f':
 		return c - 'a' + decimalDigits
-	default:
+	case c >= 'A' && c <= 'F':
 		return c - 'A' + decimalDigits
+	default:
+		return 0 // not a hex digit: unreachable under the precondition, kept explicit
 	}
 }
 

@@ -777,6 +777,10 @@ func TestSafeHost(t *testing.T) {
 		// rounds run out, so a delimiter could be hiding deeper and safeHost fails
 		// closed rather than guess.
 		{"fails closed on a delimiter nested past the decode bound", "https://admin:secret%25252525%25252534%25252530centreon.example.com", "https://admin:xxxxx"},
+		// "%4w" is not an escape. If isEscapeAt stopped checking for hex digits,
+		// decodeLenient would decode it to '@' and the masker would mask the path, so
+		// this pins the validation that keeps a malformed escape literal.
+		{"leaves a malformed escape that would spell @ if decoded unchanged", "https://centreon.example.com/p:x%4wq", "https://centreon.example.com/p:x%4wq"},
 		// The mirror image: an escape run that decodes to "40" and never to '@' is not
 		// a delimiter, so the input is left alone. Without this the decoder could be
 		// made to treat any digit-bearing escape run as a credential delimiter.
