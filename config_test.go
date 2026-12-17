@@ -1572,6 +1572,10 @@ func TestDisplayHost(t *testing.T) {
 		{"fails closed on a double-encoded at sign", "https://admin:1234/secret%2540centreon.example.com", redactedHostPlaceholder},
 		{"fails closed on a triple-encoded at sign", "https://admin:1234/secret%252540centreon.example.com", redactedHostPlaceholder},
 		{"fails closed when the encoding outruns the unescape bound", "https://admin:1234/secret%25252540centreon.example.com", redactedHostPlaceholder},
+		// The row above puts its '@' exactly at the bound. This one never shows an '@':
+		// every round still changes the tail, so only the exhaustion exit of
+		// decodeUntil answers, and answering "absent" there would echo "https://admin:1234".
+		{"fails closed when a tail is still escaped after the last decode round", "https://admin:1234/secret%25252525", redactedHostPlaceholder},
 		// The encoded delimiter can also sit, still encoded, INSIDE the span url.Parse
 		// accepted as the host, with no '/', '?' or '#' after it (issue #70). authorityTail
 		// is empty for these, so the guard scans afterAuthorityDelimiter's span (which

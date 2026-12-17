@@ -670,32 +670,15 @@ func displayHost(host string) string {
 // tail still escaped when the bound runs out, and a legitimate encoded percent sign,
 // since unescaping "%25" yields a bare '%' that the next pass cannot resolve. The
 // last of those is the only one an operator is likely to meet, in a path or query
-// such as "/100%25". The fixed-point exit is defensive only: a successful unescape of
-// a string containing '%' always shortens it.
+// such as "/100%25".
 //
 // Unescaping rather than scanning for '%' is what keeps an ordinary encoded path such
 // as "/mon%20test" trusted, along with "%2F", "%3D" and a UTF-8 escape like "%C3%A9".
 // Note "%4c" is a valid escape for 'L', so a tail like "/pw%4chost" holds no
 // delimiter in any encoding and is trusted too.
 func tailCarriesAtSign(tail string) bool {
-	// Shares maxDecodeRounds with decodesToContain so the routing guards and the
-	// textual masker agree on how deep a delimiter may hide. The bound used to be a
-	// bare literal here while the constant's doc claimed they matched, which nothing
-	// enforced: changing one silently desynchronised the two.
-	for range maxDecodeRounds {
-		if strings.ContainsRune(tail, '@') {
-			return true
-		}
-		if !strings.ContainsRune(tail, '%') {
-			return false
-		}
-		next, err := url.PathUnescape(tail)
-		if err != nil || next == tail {
-			return true
-		}
-		tail = next
-	}
-	return true
+	found, ambiguous := decodeUntil(tail, '@', unescapeStrict)
+	return found || ambiguous
 }
 
 // maskAuthorityPassword is the textual fail-closed fallback for host strings whose
@@ -819,10 +802,10 @@ func maskAmbiguousAuthority(prefix, rest string) string {
 	return prefix + rest[:colon] + ":xxxxx"
 }
 
-// maxDecodeRounds bounds how many rounds of percent-decoding decodesToContain
-// follows before giving up. It matches the bound in tailCarriesAtSign so the
-// routing guards and the textual masker agree on how deep a delimiter may hide
-// before an input is treated as ambiguous.
+// maxDecodeRounds bounds how many rounds of percent-decoding decodeUntil follows
+// before giving up. Every decode in this file goes through decodeUntil, so the
+// routing guards and the textual masker share this one bound by construction and
+// agree on how deep a delimiter may hide before an input is treated as ambiguous.
 const maxDecodeRounds = 4
 
 // decodesToContain reports whether s decodes to a string containing target within
@@ -851,17 +834,57 @@ func decodesToContain(s string, target byte) bool {
 // once, so treating ambiguity as evidence for each of them in turn would destroy
 // the hostname to hide nothing.
 func decodesToTarget(s string, target byte) (found, ambiguous bool) {
+	return decodeUntil(s, target, unescapeLenient)
+}
+
+// decodeStep applies one round of percent-decoding to s. ok is false when the
+// string cannot be decoded and so cannot be ruled out as hiding the target.
+type decodeStep func(s string) (next string, ok bool)
+
+// decodeUntil follows up to maxDecodeRounds rounds of step over s, looking for
+// target. found means target appeared; ambiguous means the answer is unknown, either
+// because step reported the string undecodable or because the rounds ran out while
+// decoding was still making progress. Neither means decoding completed and target
+// never appeared. Both decoders share this one loop so the bound and the meaning of
+// the fixed point cannot drift apart: what differs between them is only the step.
+func decodeUntil(s string, target byte, step decodeStep) (found, ambiguous bool) {
 	for range maxDecodeRounds {
 		if strings.IndexByte(s, target) >= 0 {
 			return true, false
 		}
-		next := decodeLenient(s)
+		next, ok := step(s)
+		if !ok {
+			return false, true // undecodable: cannot be ruled out
+		}
 		if next == s {
 			return false, false // decoding is complete and target never appeared
 		}
 		s = next
 	}
+	// Every round still changed the string: a span nested deeper than
+	// maxDecodeRounds, such as the tail "/100%2525252525252525". This is the
+	// fail-closed answer for an input too deep to resolve, not dead code.
 	return false, true
+}
+
+// unescapeLenient is the decodeLenient step: a malformed escape is left literal and
+// decoding continues past it, so it never reports a string as undecodable.
+func unescapeLenient(s string) (string, bool) { return decodeLenient(s), true }
+
+// unescapeStrict is the url.PathUnescape step. It fails closed: a malformed escape
+// anywhere in s ("%4%30", "%zz") makes the whole string undecodable, because it
+// cannot be ruled out as an encoded delimiter.
+func unescapeStrict(s string) (string, bool) {
+	if !strings.ContainsRune(s, '%') {
+		return s, true // nothing left to unescape: complete
+	}
+	next, err := url.PathUnescape(s)
+	// next == s is defensive only: a successful unescape of a string containing '%'
+	// always shortens it, so no input reaches that arm.
+	if err != nil || next == s {
+		return "", false
+	}
+	return next, true
 }
 
 // decodeLenient applies one round of percent-decoding to s. An escape that is not
