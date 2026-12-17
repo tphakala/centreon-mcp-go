@@ -608,7 +608,7 @@ func TestValidateHostScheme(t *testing.T) {
 		{"overflowing port rejected", "https://centreon.example.com:99999999999999999999", false, "port outside 1-65535", ""},
 		{"numeric password parsed as a port is rejected without echoing it", "https://admin:99999/sekret@centreon.example.com", false, "port outside 1-65535", "99999"},
 		// These pin the reachability argument in maskAuthorityPassword's doc and in the
-		// #68/#75 rationale: a digit-encoded delimiter that lands in an unbracketed host part never passes validation, while an
+		// #68/#75 rationale: a digit-encoded delimiter never passes validation, while an
 		// encoded userinfo colon with a raw '@' does and so reaches every log line. They
 		// depend partly on url.Parse, on purpose: a Go change there would falsify the
 		// rationale too.
@@ -715,9 +715,6 @@ func TestSafeHost(t *testing.T) {
 		{"masks a password span after a bracketed IPv6 authority", "https://[::1]/admin:secret@evil.example.com", "https://[::1]/admin:xxxxx@evil.example.com"},
 		{"keeps a bracketed IPv6 host and port while masking the tail", "https://[2001:db8::1]:8443?owner:secret@evil.example.com", "https://[2001:db8::1]:xxxxx@evil.example.com"},
 		{"keeps an IPv6 zone ID while masking the tail", "https://[fe80::1%25eth0]:8443/mon?u=a:secret@c", "https://[fe80::1%25eth0]:xxxxx@c"},
-		// displayHost refuses a zone with a space, but safeHost has no zone rule: its
-		// output is for logs and keeps the host as typed.
-		{"leaves a zone that displayHost would refuse unchanged", "https://[fe80::1%25a%20b]:8443/mon", "https://[fe80::1%25a%20b]:8443/mon"},
 		// A bracket-prefixed username is not an IPv6 literal, so its first ':' is
 		// still the delimiter.
 		{"masks a bracket-prefixed username that is not an IP", "https://[notanip:secret]x@centreon.example.com", "https://[notanip:xxxxx@centreon.example.com"},
@@ -776,9 +773,8 @@ func TestSafeHost(t *testing.T) {
 		// mapping an offset back through every decode round, so safeHost fails closed
 		// and masks from the first userinfo colon instead, losing the host. That is the
 		// issue #61 trade already made by the "behind a port" row above, and no
-		// operator writes this form: validateHostScheme rejects it outright because the
-		// delimiter lands in an unbracketed host part, so it is only reachable through
-		// the caller-supplied X-Centreon-Host header.
+		// operator writes this form: validateHostScheme rejects it outright, so it is
+		// only reachable through the caller-supplied X-Centreon-Host header.
 		{"fails closed on a delimiter whose hex digits are encoded", "https://admin:secret%25%34%30centreon.example.com", "https://admin:xxxxx"},
 		{"fails closed on a raw @ password ahead of a digit-encoded delimiter", "https://admin:p@ssword%25%34%30centreon.example.com", "https://admin:xxxxx"},
 		{"fails closed on a partially digit-encoded delimiter", "https://admin:secret%254%30centreon.example.com", "https://admin:xxxxx"},

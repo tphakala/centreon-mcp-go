@@ -737,12 +737,10 @@ func tailCarriesAtSign(tail string) bool {
 // encoded (issue #68), and a userinfo whose ':' separator is encoded (issue #75).
 // Both are locatable only after decoding, and mapping a decoded offset back through
 // every round is not worth the complexity, so the position is given up rather than
-// reconstructed. Note the two differ in reachability: validateHostScheme rejects a
-// #68 shape whose delimiter lands in an unbracketed host part
-// ("https://admin:pw%25%34%30host"), so there only a caller-supplied
-// X-Centreon-Host header produces it, while it
-// ACCEPTS "https://admin%3Apw@host", which therefore runs normally and reaches a log
-// on every line.
+// reconstructed. Note the two differ in reachability: validateHostScheme rejects
+// the #68 shapes outright, so in env mode only a caller-supplied X-Centreon-Host
+// header produces them, while it ACCEPTS "https://admin%3Apw@host", which therefore
+// runs normally and reaches a log on every line.
 func maskAuthorityPassword(host string) string {
 	rest, prefix := host, ""
 	if k := authorityMarker(rest); k >= 0 {
