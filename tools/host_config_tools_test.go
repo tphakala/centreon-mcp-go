@@ -162,8 +162,8 @@ func TestHostGetHandlerFn_ErrorNeverEchoesCredential(t *testing.T) {
 // neither the response nor the log. Each swept handler has its OWN inline
 // redact.Reason sink (same pattern, independent code), so this guards
 // hostCategoryGetHandlerFn specifically; the other per-handler sinks across the
-// tools package are exercised by TestToolHandlers_ErrorNeverEchoesCredential
-// (redact_sweep_test.go). Changing the redact.Reason call in
+// tools package are exercised by TestAllTools_ErrorNeverEchoesCredential
+// (redact_sweep_test.go), up to the first Centreon call. Changing the redact.Reason call in
 // hostCategoryGetHandlerFn to pass the raw err turns this red.
 func TestHostCategoryGetHandlerFn_ErrorNeverEchoesCredential(t *testing.T) {
 	var buf bytes.Buffer
