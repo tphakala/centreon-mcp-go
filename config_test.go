@@ -609,10 +609,11 @@ func TestValidateHostScheme(t *testing.T) {
 		{"numeric password parsed as a port is rejected without echoing it", "https://admin:99999/sekret@centreon.example.com", false, "port outside 1-65535", "99999"},
 		// These pin what validateHostScheme does with three shapes the redaction code
 		// handles: a single-layer digit-encoded delimiter in the host part is rejected
-		// (url.Parse refuses a %3x or %4x escape there), and an encoded userinfo colon
-		// is accepted with a raw '@' and rejected with an encoded one. Other #68
-		// spellings, in the path or userinfo or with extra %25 layers, are accepted, so
-		// safeHost still has to mask them. The rows depend on url.Parse on purpose.
+		// (url.Parse refuses a %3x or %4x escape there), an encoded userinfo colon is
+		// accepted with a raw '@', and a single-layer %3A with a single-layer %40 is
+		// rejected. Other #68 and #75 spellings, in the path or userinfo or with extra
+		// %25 layers, are accepted, so safeHost still has to mask them. The rows depend
+		// on url.Parse on purpose.
 		{"digit-encoded delimiter rejected", "https://admin:sekret%25%34%30centreon.example.com", false, "invalid port after host", "sekret"},
 		{"encoded userinfo colon with a raw delimiter accepted", "https://admin%3Asekret@centreon.example.com", false, "", ""},
 		{"encoded userinfo colon with an encoded delimiter rejected", "https://admin%3Asekret%40centreon.example.com", false, "invalid percent-escape", "sekret"},

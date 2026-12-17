@@ -101,7 +101,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   out.
 - `centreon_connection_test`, `centreon_platform_status` and `doctor` no
   longer echo arbitrary IPv6 zone text from the host URL. A bracketed
-  host whose zone (the part after `%25`) holds anything other than letters,
+  host whose zone (the part after `%25`) holds anything other than ASCII letters,
   digits, `-`, `.`, `_` and `~` is reported as `(redacted host)`. Interface
   names such as `[fe80::1%25eth0]` and numeric zones such as
   `[fe80::1%2512]` are reported as before.
@@ -364,10 +364,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   percent-encoded, in server logs or in the configuration errors that quote a host.
   Two shapes leaked: a `@` delimiter whose own hex digits are encoded
   (`%25%34%30`), and a `:` separator written `%3A`, which Go reads as part of a
-  bare username so its own masking hides nothing. The encoded `:` case is the more
-  reachable of the two, since such a host passes startup validation and runs
-  normally. It leaked through four paths, including a bracketed-IPv6 carve-out and
-  a tail search that both looked for a raw `:` only (CWE-532). (#68, #75)
+  bare username so its own masking hides nothing. It leaked through four paths,
+  including a bracketed-IPv6 carve-out and a tail search that both looked for a
+  raw `:` only (CWE-532). (#68, #75)
 - The HTTP server now caps total request-header size at 64 KiB instead of Go's
   1 MiB default, in both env-auth and gateway HTTP transport. Additionally, in
   gateway (multi-tenant HTTP) mode the caller-supplied `X-Centreon-Host` header is
