@@ -2764,7 +2764,7 @@ func TestServerSource_GatewayModeBuildsPerRequest(t *testing.T) {
 		t.Fatalf("logins = %d, want 2 (one per credential pair)", got)
 	}
 	// A repeat of the first credentials reuses the cached Centreon session (no
-	// new login) but still gets its own server: nothing is cached per credential.
+	// new login) but still gets its own server: gateway servers are never cached.
 	third := src(request("alice", "pw-a"))
 	if third == nil || third == first || third == second {
 		t.Fatal("a repeat gateway request with the same credentials must get its own non-nil server")
