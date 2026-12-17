@@ -144,7 +144,6 @@ func RegisterServiceConfigTools(s *Registrar, client *centreon.Client, logger *s
 type CreateServiceInput struct {
 	HostID            int          `json:"hostID"                       jsonschema:"Host ID"`
 	Name              string       `json:"name"                         jsonschema:"Service name"`
-	Alias             string       `json:"alias,omitempty"              jsonschema:"Service alias"`
 	CheckCommandID    int          `json:"checkCommandID,omitempty"     jsonschema:"Check command ID"`
 	ServiceTemplateID int          `json:"serviceTemplateID,omitempty"  jsonschema:"Service template ID to inherit config from"`
 	ServiceGroups     []int        `json:"serviceGroups,omitempty"      jsonschema:"Service group IDs"`
@@ -164,8 +163,8 @@ type UpdateServiceInput struct {
 	Name                *string `json:"name,omitempty"                  jsonschema:"Service name"`
 	CheckCommandID      *int    `json:"checkCommandID,omitempty"        jsonschema:"Check command ID"`
 	MaxCheckAttempts    *int    `json:"maxCheckAttempts,omitempty"      jsonschema:"Maximum check attempts"`
-	NormalCheckInterval *int    `json:"normalCheckInterval,omitempty"   jsonschema:"Normal check interval in seconds"`
-	RetryCheckInterval  *int    `json:"retryCheckInterval,omitempty"    jsonschema:"Retry check interval in seconds"`
+	NormalCheckInterval *int    `json:"normalCheckInterval,omitempty"   jsonschema:"Normal check interval, in interval-length units (60 seconds each with Centreon's default interval_length)"`
+	RetryCheckInterval  *int    `json:"retryCheckInterval,omitempty"    jsonschema:"Retry check interval, in interval-length units (60 seconds each with Centreon's default interval_length)"`
 	ActiveCheckEnabled  *int    `json:"activeCheckEnabled,omitempty"    jsonschema:"Active check toggle (0=default, 1=enabled, 2=disabled)"`
 	IsActivated         *bool   `json:"isActivated,omitempty"           jsonschema:"Whether the service is activated"`
 	Comment             *string `json:"comment,omitempty"               jsonschema:"Service comment"`
@@ -304,7 +303,6 @@ func serviceCreateHandler(client *centreon.Client, logger *slog.Logger) func(ctx
 		id, err := client.Services.Create(ctx, &centreon.CreateServiceRequest{
 			HostID:            in.HostID,
 			Name:              in.Name,
-			Alias:             in.Alias,
 			CheckCommandID:    in.CheckCommandID,
 			ServiceTemplateID: in.ServiceTemplateID,
 			ServiceGroups:     in.ServiceGroups,
@@ -625,8 +623,8 @@ type UpdateServiceTemplateInput struct {
 	CheckCommandArgs    *[]string `json:"checkCommandArgs,omitempty"    jsonschema:"Check command arguments, replacing the current ones"`
 	CheckTimeperiodID   *int      `json:"checkTimeperiodID,omitempty"   jsonschema:"Check time period ID"`
 	MaxCheckAttempts    *int      `json:"maxCheckAttempts,omitempty"    jsonschema:"Maximum check attempts"`
-	NormalCheckInterval *int      `json:"normalCheckInterval,omitempty" jsonschema:"Normal check interval"`
-	RetryCheckInterval  *int      `json:"retryCheckInterval,omitempty"  jsonschema:"Retry check interval"`
+	NormalCheckInterval *int      `json:"normalCheckInterval,omitempty" jsonschema:"Normal check interval, in interval-length units (60 seconds each with Centreon's default interval_length)"`
+	RetryCheckInterval  *int      `json:"retryCheckInterval,omitempty"  jsonschema:"Retry check interval, in interval-length units (60 seconds each with Centreon's default interval_length)"`
 	ServiceTemplateID   *int      `json:"serviceTemplateID,omitempty"   jsonschema:"Parent service template ID to move the template onto, replacing its current parent. Must be positive; removing the parent is not supported. Omit to keep the current parent"`
 	HostTemplates       *[]int    `json:"hostTemplates,omitempty"       jsonschema:"Host template IDs that replace all current host template links. Repeated IDs are removed; an empty list detaches every host template"`
 	ServiceCategories   *[]int    `json:"serviceCategories,omitempty"   jsonschema:"Service category IDs that replace the current categories"`
