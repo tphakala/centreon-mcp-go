@@ -447,31 +447,30 @@ func safeHost(host string) string {
 	// The scheme-less user:pass@host form parses as scheme:opaque, so it needs a
 	// reparse; anything the reparse cannot read unambiguously falls through to the
 	// textual masker below.
-	if masked, ok := reparsedAuthority(host); ok {
+	if masked, ok := maskSchemelessAuthority(host); ok {
 		return masked
 	}
 	return maskAuthorityPassword(host)
 }
 
-// reparsedAuthority masks the scheme-less user:pass@host form, which url.Parse
+// maskSchemelessAuthority masks the scheme-less user:pass@host form, which url.Parse
 // reads as scheme:opaque and so exposes no userinfo to mask. It reports false when
 // the form is too ambiguous to trust, leaving the caller on the textual masker.
 //
 // Only the single-'@' form with no further at sign after the delimiter is
 // unambiguous enough: a second '@' (raw, or percent-encoded as %40 in the tail)
 // means the reparse would invent an authority out of "scheme:user" or mask the
-// wrong span and leave the real password in place (issues #55, #62). The
-// encoded-separator check is the one redactedCoversCredential makes, for the same
-// reason: this hands the string to url.Redacted, which masks nothing when Go read
-// the userinfo as a bare username because its ':' was percent-encoded (issue #75).
-func reparsedAuthority(host string) (string, bool) {
+// wrong span and leave the real password in place (issues #55, #62). It also makes
+// the hidesEncodedSeparator check redactedCoversCredential makes, for the same
+// reason: it hands the string to url.Redacted (issue #75).
+func maskSchemelessAuthority(host string) (string, bool) {
 	if strings.Count(host, "@") != 1 {
 		return "", false
 	}
 	u, err := url.Parse("//" + host)
 	if err != nil || u.User == nil ||
 		tailCarriesAtSign(afterAuthorityDelimiter(host)) ||
-		decodesToContain(u.User.Username(), ':') {
+		hidesEncodedSeparator(u.User.Username()) {
 		return "", false
 	}
 	return strings.TrimPrefix(u.Redacted(), "//"), true
@@ -489,9 +488,8 @@ func redactedCoversCredential(u *url.URL, host string) bool {
 	if tailCarriesAtSign(afterAuthorityDelimiter(host)) {
 		return false
 	}
-	// Go splits userinfo on a RAW ':' only, so an encoded separator ("%3A") is not a
-	// boundary to it (issue #75). Username() returns the decoded span, so a ':' in it
-	// is exactly that case, and it must be ruled out BEFORE either check below.
+	// Username() returns the decoded span, so a ':' in it is an encoded separator
+	// (see hidesEncodedSeparator), and it must be ruled out BEFORE either check below.
 	//
 	// Ahead of hasPassword, because an encoded separator EARLIER than the raw one Go
 	// split on means the real password starts sooner: url.Redacted then masks only
@@ -501,7 +499,7 @@ func redactedCoversCredential(u *url.URL, host string) bool {
 	// Ahead of the '@' count, because that fallback is an exemption concluding "a
 	// bare username with nothing to hide", and an exemption that checks less than
 	// the whole span it exempts is a leak (the lesson of issue #62).
-	if decodesToContain(u.User.Username(), ':') {
+	if hidesEncodedSeparator(u.User.Username()) {
 		return false
 	}
 	if _, hasPassword := u.User.Password(); hasPassword {
@@ -597,13 +595,17 @@ func tailCarriesPassword(host string) bool {
 		// lastAtDelimiter cannot see a delimiter whose hex digits are encoded, so the
 		// bracketed-authority carve-out above used to return such an input verbatim
 		// (issue #68). The position is unknown here, so ask only whether a separator
-		// is positively present anywhere in the tail.
+		// is positively present anywhere in the tail. This is found-only
+		// decodesToTarget, not hidesEncodedSeparator, because ambiguity alone must not
+		// count as a separator here.
 		sep, _ := decodesToTarget(tail, ':')
 		return decodesToContain(tail, '@') && sep
 	}
 	// The separator is sought in every encoding, not just raw. A raw IndexByte here
 	// let the same carve-out return an input verbatim whenever the tail's ':' was
-	// written "%3A", the hazard the masker itself was fixed for (issue #75).
+	// written "%3A", the hazard the masker itself was fixed for (issue #75). Not
+	// hidesEncodedSeparator: tail[:at] can hold a raw ':', and the question is a
+	// separator in any encoding.
 	return decodesToContain(tail[:at], ':')
 }
 
@@ -752,7 +754,7 @@ func maskAuthorityPassword(host string) string {
 	if colon >= 0 {
 		encoded = searched[:colon]
 	}
-	if decodesToContain(encoded, ':') {
+	if hidesEncodedSeparator(encoded) {
 		return maskAmbiguousAuthority(prefix, rest)
 	}
 	if colon < 0 {
@@ -796,7 +798,7 @@ func maskAmbiguousAuthority(prefix, rest string) string {
 		return prefix + "xxxxx"
 	}
 	colon += from
-	if decodesToContain(rest[:colon], '@') || decodesToContain(rest[from:colon], ':') {
+	if decodesToContain(rest[:colon], '@') || hidesEncodedSeparator(rest[from:colon]) {
 		return prefix + "xxxxx"
 	}
 	return prefix + rest[:colon] + ":xxxxx"
@@ -807,6 +809,17 @@ func maskAmbiguousAuthority(prefix, rest string) string {
 // routing guards and the textual masker share this one bound by construction and
 // agree on how deep a delimiter may hide before an input is treated as ambiguous.
 const maxDecodeRounds = 4
+
+// hidesEncodedSeparator reports whether span holds a ':' under any percent-encoding.
+// Go splits userinfo on a raw ':' only, so a separator encoded at any depth ("%3A",
+// "%253A") makes url.Parse read the whole credential as a bare username, and
+// url.Redacted then masks nothing (issue #75). Callers pass spans that cannot hold a
+// raw ':', so a true result means an encoded separator; a raw one would also answer
+// true, which still fails closed. Like decodesToContain, it answers true when the
+// decode bound runs out.
+func hidesEncodedSeparator(span string) bool {
+	return decodesToContain(span, ':')
+}
 
 // decodesToContain reports whether s decodes to a string containing target within
 // maxDecodeRounds rounds of decodeLenient. It fails closed, returning true, when

@@ -941,9 +941,10 @@ func credentialSweepFamilies() []credentialFamily {
 		// Issue #75: the userinfo SEPARATOR encoded. Go splits userinfo on a raw ':'
 		// only, so these parse as a bare username with no password and url.Redacted
 		// masks nothing. Swept with both delimiter spellings and with the separator
-		// nested twice, because the guards for this family are spelled three different
-		// ways across maskAuthorityPassword, redactedCoversCredential and
-		// reparsedAuthority. credentialGridHosts supplies the ports and bracketed IPv6
+		// nested twice, because the check for this family is one predicate,
+		// hidesEncodedSeparator, called from four sites: maskSchemelessAuthority,
+		// redactedCoversCredential, maskAuthorityPassword and maskAmbiguousAuthority.
+		// credentialGridHosts supplies the ports and bracketed IPv6
 		// literals that the hand-written rows for this family originally all missed.
 		{"%3A separator", credentialHostGridSeparated("%3A", "@")},
 		{"%3A separator, %40 delimiter", credentialHostGridSeparated("%3A", "%40")},
