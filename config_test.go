@@ -1648,11 +1648,12 @@ func TestDisplayHost(t *testing.T) {
 		{"keeps a bracketed ipv6 host despite an at sign in the path", "https://[::1]:8443/path@x", "https://[::1]:8443"},
 		// url.Parse accepts nearly anything in an IPv6 zone, decoded into u.Host, so
 		// the zone is echoed only when it is made of RFC 6874 unreserved bytes. A ':'
-		// can spell a credential, non-ASCII is not an interface name, and a ']' inside
+		// can spell a credential, non-ASCII is outside the unreserved set, and a ']' inside
 		// the zone must not end the check early.
 		{"fails closed on a zone holding a colon", "https://[fe80::1%25user:pw]/x@centreon.example.com", redactedHostPlaceholder},
 		{"fails closed on a non-ASCII zone", "https://[fe80::1%25\u00e4]", redactedHostPlaceholder},
 		{"fails closed on a zone holding a closing bracket", "https://[fe80::1%25a]b]", redactedHostPlaceholder},
+		{"fails closed on a zone holding a space", "https://[fe80::1%25a%20b]", redactedHostPlaceholder},
 		{"keeps a numeric zone", "https://[fe80::1%2512]", "https://[fe80::1%12]"},
 		{"keeps a zone made of every RFC 6874 unreserved character", "https://[fe80::1%25aZ0-._~]:8443", "https://[fe80::1%aZ0-._~]:8443"},
 		// An '@' INSIDE the authority needs no guard: url.Parse splits at the last one,

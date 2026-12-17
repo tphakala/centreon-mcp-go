@@ -639,14 +639,16 @@ const redactedHostPlaceholder = "(redacted host)"
 // is lost. A bracketed authority is exempt from that guard: url.Parse requires the
 // address part of its body to parse as an IP literal, so it is the host and not a
 // mis-read credential. It rejects a '[' anywhere but the start, requires the address
-// to parse, and rejects an empty RFC 6874 "%25" zone, a '[' inside it, or an escape of
+// to parse, and rejects an empty RFC 6874 "%25" zone, a raw '[' inside it, or an escape of
 // a byte that is invalid in a host name. It accepts nearly anything else in the zone,
 // decoded into u.Host (':', a space, a sub-delimiter, non-ASCII), so the zone is the
 // one part of a bracketed authority that can carry arbitrary text. It is therefore
 // echoed only when every byte is an RFC 6874 unreserved character (letters, digits,
 // '-', '.', '_', '~'); anything else yields the placeholder. Go resolves a zone as an
 // interface name or a decimal index (net/interface.go, ipv6ZoneCache.index, Go 1.27.5),
-// and both fit that set, so "[fe80::1%25eth0]" and "[fe80::1%2512]" are still shown.
+// and typical names such as "eth0" and decimal indexes fit that set, so
+// "[fe80::1%25eth0]" and "[fe80::1%2512]" are still shown. A name outside it, such as a
+// Windows name with a space, is not.
 // An alphanumeric zone is echoed too: it cannot be told apart from an interface name.
 // Note the echoed zone has its "%25" decoded to a bare '%', so an output naming a zone
 // is not itself a reparseable URL.

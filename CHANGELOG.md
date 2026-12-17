@@ -100,7 +100,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   longer counted, and the line is not written when there was no session to log
   out.
 - `centreon_connection_test`, `centreon_platform_status` and `doctor` no
-  longer echo arbitrary IPv6 zone text from the configured host. A bracketed
+  longer echo arbitrary IPv6 zone text from the host URL. A bracketed
   host whose zone (the part after `%25`) holds anything other than letters,
   digits, `-`, `.`, `_` and `~` is reported as `(redacted host)`. Interface
   names such as `[fe80::1%25eth0]` and numeric zones such as
