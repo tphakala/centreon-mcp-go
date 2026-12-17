@@ -2781,3 +2781,58 @@ func countSessions(s *mcp.Server) int {
 	}
 	return n
 }
+
+// TestRunHTTP_EnvModeBuildsServerOnce pins that runHTTP in env mode serves every
+// session from the one server serverSource builds at startup: two client
+// sessions are served, and the startup line that the build logs appears once.
+func TestRunHTTP_EnvModeBuildsServerOnce(t *testing.T) {
+	fakeMux := http.NewServeMux()
+	fakeMux.HandleFunc(credentialProbeRoute, func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(t, w, map[string]any{})
+	})
+	fake := httptest.NewServer(fakeMux)
+	defer fake.Close()
+
+	var logs syncBuffer
+	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	port := freePort(t)
+	cfg := &Config{
+		Host:      fake.URL,
+		Token:     "tok-env", // token auth: no login round-trip, no shutdown logout
+		Transport: transportHTTP,
+		AuthMode:  authModeEnv,
+		HTTPHost:  "127.0.0.1",
+		HTTPPort:  port,
+		AllowHTTP: true, // fake Centreon (httptest) is http loopback
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	errCh := make(chan error, 1)
+	go func() { errCh <- runHTTP(ctx, cfg, logger, nil) }()
+	base := fmt.Sprintf("http://127.0.0.1:%d", port)
+	waitForHealth(t, base+"/health")
+
+	for i := range 2 {
+		c := mcp.NewClient(&mcp.Implementation{Name: "env-build-once-test", Version: "0"}, nil)
+		// DisableStandaloneSSE: the persistent server-initiated stream would block
+		// graceful shutdown (see TestRunHTTP_EnvToolResponseReportsRedactedHost).
+		cs, err := c.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: base + "/mcp", DisableStandaloneSSE: true}, nil)
+		if err != nil {
+			t.Fatalf("client %d connect: %v", i, err)
+		}
+		t.Cleanup(func() { _ = cs.Close() })
+		tl, err := cs.ListTools(ctx, nil)
+		if err != nil {
+			t.Fatalf("client %d list tools: %v", i, err)
+		}
+		if len(tl.Tools) == 0 {
+			t.Fatalf("client %d: tools/list returned no tools", i)
+		}
+	}
+	if got := strings.Count(logs.String(), "mcp: built the env-mode server once"); got != 1 {
+		t.Errorf("env-mode server build logged %d times for two sessions, want 1; log:\n%s", got, logs.String())
+	}
+
+	cancel()
+	waitRunReturn(t, errCh, "runHTTP")
+}
