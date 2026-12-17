@@ -1,9 +1,12 @@
 package main
 
 import (
+	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -604,6 +607,16 @@ func TestValidateHostScheme(t *testing.T) {
 		{"port 65536 rejected", "https://centreon.example.com:65536", false, "port outside 1-65535", ""},
 		{"overflowing port rejected", "https://centreon.example.com:99999999999999999999", false, "port outside 1-65535", ""},
 		{"numeric password parsed as a port is rejected without echoing it", "https://admin:99999/sekret@centreon.example.com", false, "port outside 1-65535", "99999"},
+		// These pin what validateHostScheme does with three shapes the redaction code
+		// handles: a single-layer digit-encoded delimiter in the host part is rejected
+		// (url.Parse refuses a %3x or %4x escape there), an encoded userinfo colon is
+		// accepted with a raw '@', and a single-layer %3A with a single-layer %40 is
+		// rejected. Other #68 and #75 spellings, in the path or userinfo or with extra
+		// %25 layers, are accepted, so safeHost still has to mask them. The rows depend
+		// on url.Parse on purpose.
+		{"digit-encoded delimiter rejected", "https://admin:sekret%25%34%30centreon.example.com", false, "invalid port after host", "sekret"},
+		{"encoded userinfo colon with a raw delimiter accepted", "https://admin%3Asekret@centreon.example.com", false, "", ""},
+		{"encoded userinfo colon with an encoded delimiter rejected", "https://admin%3Asekret%40centreon.example.com", false, "invalid percent-escape", "sekret"},
 	}
 
 	for _, tt := range tests {
@@ -704,6 +717,8 @@ func TestSafeHost(t *testing.T) {
 		{"masks a password span after a bracketed IPv6 authority", "https://[::1]/admin:secret@evil.example.com", "https://[::1]/admin:xxxxx@evil.example.com"},
 		{"keeps a bracketed IPv6 host and port while masking the tail", "https://[2001:db8::1]:8443?owner:secret@evil.example.com", "https://[2001:db8::1]:xxxxx@evil.example.com"},
 		{"keeps an IPv6 zone ID while masking the tail", "https://[fe80::1%25eth0]:8443/mon?u=a:secret@c", "https://[fe80::1%25eth0]:xxxxx@c"},
+		// safeHost has no zone rule: a zone displayHost refuses is still logged as is.
+		{"keeps an IPv6 zone that displayHost refuses", "https://[fe80::1%25Ethernet%202]:8443", "https://[fe80::1%25Ethernet%202]:8443"},
 		// A bracket-prefixed username is not an IPv6 literal, so its first ':' is
 		// still the delimiter.
 		{"masks a bracket-prefixed username that is not an IP", "https://[notanip:secret]x@centreon.example.com", "https://[notanip:xxxxx@centreon.example.com"},
@@ -761,9 +776,7 @@ func TestSafeHost(t *testing.T) {
 		// flat %(25)*40 scan cannot see that shape. Locating it exactly would mean
 		// mapping an offset back through every decode round, so safeHost fails closed
 		// and masks from the first userinfo colon instead, losing the host. That is the
-		// issue #61 trade already made by the "behind a port" row above, and no
-		// operator writes this form: validateHostScheme rejects it outright, so it is
-		// only reachable through the caller-supplied X-Centreon-Host header.
+		// issue #61 trade already made by the "behind a port" row above.
 		{"fails closed on a delimiter whose hex digits are encoded", "https://admin:secret%25%34%30centreon.example.com", "https://admin:xxxxx"},
 		{"fails closed on a raw @ password ahead of a digit-encoded delimiter", "https://admin:p@ssword%25%34%30centreon.example.com", "https://admin:xxxxx"},
 		{"fails closed on a partially digit-encoded delimiter", "https://admin:secret%254%30centreon.example.com", "https://admin:xxxxx"},
@@ -775,6 +788,10 @@ func TestSafeHost(t *testing.T) {
 		// rounds run out, so a delimiter could be hiding deeper and safeHost fails
 		// closed rather than guess.
 		{"fails closed on a delimiter nested past the decode bound", "https://admin:secret%25252525%25252534%25252530centreon.example.com", "https://admin:xxxxx"},
+		// "%4w" is not an escape. If isEscapeAt stopped checking for hex digits,
+		// decodeLenient would decode it to '@' and the masker would mask the path, so
+		// this pins the validation that keeps a malformed escape literal.
+		{"leaves a malformed escape that would spell @ if decoded unchanged", "https://centreon.example.com/p:x%4wq", "https://centreon.example.com/p:x%4wq"},
 		// The mirror image: an escape run that decodes to "40" and never to '@' is not
 		// a delimiter, so the input is left alone. Without this the decoder could be
 		// made to treat any digit-bearing escape run as a credential delimiter.
@@ -849,8 +866,9 @@ func TestSafeHost(t *testing.T) {
 		// credential delimiter precedes the colon, which is where the port colon and
 		// the real credential both live.
 		{"fails closed on an encoded separator inside a bracketed span before a port", "https://[::1%3Asekret]@centreon.example.com:8443/x%25%34%30", "https://xxxxx"},
-		// Control isolating the cause to the colon: encoding a character in the
-		// USERNAME changes nothing, because the separator is still raw.
+		// The separator here is raw, so this shows that encoding a username character
+		// alone does not trigger the fail-closed path. It does not pin the
+		// encoded-separator guards: a guard that ignored encoded colons leaves it green.
 		{"masks normally when only a username character is encoded", "https://ad%6Din:sekret@centreon.example.com", "https://admin:xxxxx@centreon.example.com"},
 		// A userinfo with no colon in any encoding has no password span, so it is left
 		// alone. This is the row that stops the encoded-colon guard from turning every
@@ -860,10 +878,13 @@ func TestSafeHost(t *testing.T) {
 		// is normalisation of a username, not a leak: no colon means no password span.
 		{"leaves a username-only userinfo with an encoded character intact", "https://us%65r@centreon.example.com", "https://user@centreon.example.com"},
 		// Issue #59 item 5: pins lastAtDelimiter's last-'@'-wins rule through the one
-		// path that can never migrate to url.Redacted or the reparse. The "%zz" forces
-		// url.Parse to fail and the second '@' makes safeHost skip the reparse, so only
-		// the textual masker can produce this output. Swapping LastIndexByte for
-		// IndexByte in lastAtDelimiter yields ".../a:xxxxx@c@d" instead.
+		// path that can never migrate to url.Redacted or the reparse. What is distinct
+		// about this row is that url.Parse rejects the input outright (the "%zz"), so
+		// the textual masker is reached from the parse-error branch rather than after a
+		// parse whose result is rejected downstream, and the second '@' makes safeHost
+		// skip the reparse. Swapping LastIndexByte for IndexByte in lastAtDelimiter
+		// yields ".../a:xxxxx@c@d" here; several other rows of this table with two
+		// '@' also fail under that swap.
 		{"masks to the last raw @ in an unparseable URL", "https://host/%zz/a:b@c@d", "https://host/%zz/a:xxxxx@d"},
 		// Issue #59 item 6: pins the scheme-less reparse block. Deleting it drops
 		// safeHost to the textual masker, which cannot canonicalise the host, so the
@@ -915,6 +936,41 @@ func TestSafeHost(t *testing.T) {
 	}
 }
 
+// credentialFamily is one builder's rows in the safeHost credential sweep.
+type credentialFamily struct {
+	name string
+	rows []string
+}
+
+// credentialSweepFamilies returns every family TestSafeHostNeverLeaksPassword
+// sweeps, so the decoder differential test covers exactly the same inputs.
+func credentialSweepFamilies() []credentialFamily {
+	return []credentialFamily{
+		// The raw '@' credential form, and the percent-encoded delimiter of issue #62
+		// once and twice encoded. The encoded ones carry no raw '@' at all, so before
+		// that fix safeHost either returned them unchanged or masked to a non-existent
+		// raw '@'. The display test deliberately does not get the encoded joins.
+		{"raw @ delimiter", credentialHostGrid()},
+		{"%40 delimiter", credentialHostGridJoined("%40")},
+		{"%2540 delimiter", credentialHostGridJoined("%2540")},
+		// Issue #68: the delimiter's hex digits themselves encoded, whole and partial.
+		// Neither matches the flat %(25)*40 shape, so the masker found no delimiter.
+		{"%25%34%30 delimiter", credentialHostGridJoined("%25%34%30")},
+		{"%254%30 delimiter", credentialHostGridJoined("%254%30")},
+		// Issue #75: the userinfo SEPARATOR encoded. Go splits userinfo on a raw ':'
+		// only, so these parse as a bare username with no password and url.Redacted
+		// masks nothing. Swept with both delimiter spellings and with the separator
+		// nested twice, because the check for this family is one predicate,
+		// hidesEncodedSeparator, called from four sites: maskSchemelessAuthority,
+		// redactedCoversCredential, maskAuthorityPassword and maskAmbiguousAuthority.
+		// credentialGridHosts supplies the ports and bracketed IPv6
+		// literals that the hand-written rows for this family originally all missed.
+		{"%3A separator", credentialHostGridSeparated("%3A", "@")},
+		{"%3A separator, %40 delimiter", credentialHostGridSeparated("%3A", "%40")},
+		{"%253A separator", credentialHostGridSeparated("%253A", "@")},
+	}
+}
+
 // TestSafeHostNeverLeaksPassword sweeps a constructed grid of credential-shaped
 // hosts and asserts the invariant the row table can only sample: a marker placed in
 // password position never survives safeHost. Both issues in this area (#41 and #55)
@@ -931,50 +987,36 @@ func TestSafeHostNeverLeaksPassword(t *testing.T) {
 	// to contribute nothing while the absence assertion still reported success: a
 	// vacuous pass is exactly the failure mode a pure absence assertion cannot see,
 	// and appending to an already-large slice hides it.
-	families := []struct {
-		name string
-		rows []string
-	}{
-		// The raw '@' credential form, and the percent-encoded delimiter of issue #62
-		// once and twice encoded. The encoded ones carry no raw '@' at all, so before
-		// that fix safeHost either returned them unchanged or masked to a non-existent
-		// raw '@'. The display test deliberately does not get the encoded joins.
-		{"raw @ delimiter", credentialHostGrid()},
-		{"%40 delimiter", credentialHostGridJoined("%40")},
-		{"%2540 delimiter", credentialHostGridJoined("%2540")},
-		// Issue #68: the delimiter's hex digits themselves encoded, whole and partial.
-		// Neither matches the flat %(25)*40 shape, so the masker found no delimiter.
-		{"%25%34%30 delimiter", credentialHostGridJoined("%25%34%30")},
-		{"%254%30 delimiter", credentialHostGridJoined("%254%30")},
-		// Issue #75: the userinfo SEPARATOR encoded. Go splits userinfo on a raw ':'
-		// only, so these parse as a bare username with no password and url.Redacted
-		// masks nothing. Swept with both delimiter spellings and with the separator
-		// nested twice, because the guards for this family are spelled three different
-		// ways across maskAuthorityPassword, redactedCoversCredential and
-		// reparsedAuthority. credentialGridHosts supplies the ports and bracketed IPv6
-		// literals that the hand-written rows for this family originally all missed.
-		{"%3A separator", credentialHostGridSeparated("%3A", "@")},
-		{"%3A separator, %40 delimiter", credentialHostGridSeparated("%3A", "%40")},
-		{"%253A separator", credentialHostGridSeparated("%253A", "@")},
-	}
+	families := credentialSweepFamilies()
 	var grid []string
 	for _, f := range families {
 		if len(f.rows) < 1000 {
 			t.Fatalf("family %q contributed %d hosts, expected a full grid", f.name, len(f.rows))
 		}
+		// Positive control for the fragment half of the assertion below. Without it
+		// that half passes vacuously if the marker-before-delimiter passwords are ever
+		// dropped from the builder, which is exactly the blindspot issue #65 item 8
+		// records: every original grid password put the marker last, so an output that
+		// echoed the span BEFORE the marker satisfied a marker-only assertion. The
+		// check is a ratio, so it survives growth of every other grid axis, and exact,
+		// so losing or adding any one fragment password fails it. The six are
+		// passwordFragment joined to passwordMarker by "/", "?", "#" and ":", the
+		// marker followed by "/" and the fragment, and "p@" before the fragment.
+		const wantFragmentPasswords = 6
+		fragmentRows := countContaining(f.rows, passwordFragment)
+		if fragmentRows*len(credentialGridPasswords) != wantFragmentPasswords*len(f.rows) {
+			t.Fatalf("family %q: %d of %d rows carry the fragment, want exactly %d of %d passwords to carry it, the builder lost or gained a marker-before-delimiter password",
+				f.name, fragmentRows, len(f.rows), wantFragmentPasswords, len(credentialGridPasswords))
+		}
 		grid = append(grid, f.rows...)
 	}
 
-	fragmentRows := 0
 	failures := 0
 	for _, host := range grid {
 		// Positive control: the input must actually carry the marker, otherwise
 		// asserting its absence from the output proves nothing.
 		if !strings.Contains(host, passwordMarker) {
 			t.Fatalf("grid host %q does not contain the marker, the builder is wrong", host)
-		}
-		if strings.Contains(host, passwordFragment) {
-			fragmentRows++
 		}
 		if got := safeHost(host); strings.Contains(got, passwordMarker) || strings.Contains(got, passwordFragment) {
 			failures++
@@ -987,13 +1029,186 @@ func TestSafeHostNeverLeaksPassword(t *testing.T) {
 	if failures > 20 {
 		t.Errorf("safeHost leaked the password in %d of %d grid hosts", failures, len(grid))
 	}
-	// Positive control for the fragment half of the assertion above. Without it the
-	// fragment check passes vacuously if the marker-before-delimiter passwords are
-	// ever dropped from the builder, which is exactly the blindspot issue #65 item 8
-	// records: every original grid password put the marker last, so an output that
-	// echoed the span BEFORE the marker satisfied a marker-only assertion.
-	if fragmentRows < 1000 {
-		t.Fatalf("only %d grid hosts carry the fragment, the builder lost its marker-before-delimiter passwords", fragmentRows)
+}
+
+// countContaining returns how many of rows contain sub.
+func countContaining(rows []string, sub string) int {
+	n := 0
+	for _, r := range rows {
+		if strings.Contains(r, sub) {
+			n++
+		}
+	}
+	return n
+}
+
+// originalTailCarriesAtSign and originalDecodesToTarget are frozen copies of the
+// two bounded decode loops that decodeUntil replaced. They are the oracles for
+// TestDecodeUntilMatchesTheLoopsItReplaced and must not be edited: a change here
+// would move the oracle along with the code it checks. originalDecodesToTarget
+// calls the production decodeLenient, which the merge did not change in behaviour.
+func originalTailCarriesAtSign(tail string) bool {
+	for range maxDecodeRounds {
+		if strings.ContainsRune(tail, '@') {
+			return true
+		}
+		if !strings.ContainsRune(tail, '%') {
+			return false
+		}
+		next, err := url.PathUnescape(tail)
+		if err != nil || next == tail {
+			return true
+		}
+		tail = next
+	}
+	return true
+}
+
+func originalDecodesToTarget(s string, target byte) (found, ambiguous bool) {
+	for range maxDecodeRounds {
+		if strings.IndexByte(s, target) >= 0 {
+			return true, false
+		}
+		next := decodeLenient(s)
+		if next == s {
+			return false, false // decoding is complete and target never appeared
+		}
+		s = next
+	}
+	return false, true
+}
+
+// decodeDifferentialInputs returns the deduplicated inputs the differential test
+// feeds both decoders: the spans production passes in for every sweep row, every
+// concatenation of up to four escape-shaped tokens, and a few named witnesses.
+func decodeDifferentialInputs() []string {
+	seen := make(map[string]struct{})
+	var inputs []string
+	add := func(s string) {
+		if _, dup := seen[s]; !dup {
+			seen[s] = struct{}{}
+			inputs = append(inputs, s)
+		}
+	}
+	for _, f := range credentialSweepFamilies() {
+		for _, row := range f.rows {
+			add(row)
+			add(afterAuthorityDelimiter(row))
+			add(authorityTail(row))
+		}
+	}
+	// Nested escapes (%252540), digit-encoded ones (%25%34%30, %2534%30), malformed
+	// ones (%zz, %4w, %%3440, a trailing %) and mixes of them.
+	tokens := []string{"%", "25", "40", "3A", "3a", "34", "30", "zz", "4w", "@", ":", "/"}
+	level := []string{""}
+	for range 4 {
+		next := make([]string, 0, len(level)*len(tokens))
+		for _, prefix := range level {
+			add(prefix)
+			for _, tok := range tokens {
+				next = append(next, prefix+tok)
+			}
+		}
+		level = next
+	}
+	for _, s := range level {
+		add(s)
+	}
+	// Strict exhaustion, strict undecodable after one round, and a lone bad escape.
+	add("/100%2525252525252525")
+	add("/100%25")
+	add("%zz")
+	return inputs
+}
+
+// decodeDiffTally counts disagreements between a decoder and its oracle, per
+// direction, and records which outcomes the inputs reached.
+type decodeDiffTally struct {
+	mismatches map[string]int
+	examples   []string
+	outcomes   map[string]bool
+}
+
+func (d *decodeDiffTally) compare(name, input string, old, got bool) {
+	if old == got {
+		return
+	}
+	dir := "old=true new=false"
+	if got {
+		dir = "old=false new=true"
+	}
+	d.mismatches[name+" "+dir]++
+	const maxExamples = 10
+	if len(d.examples) < maxExamples {
+		d.examples = append(d.examples, name+" "+dir+": "+strconv.Quote(input))
+	}
+}
+
+func (d *decodeDiffTally) feed(input string) {
+	oldStrict := originalTailCarriesAtSign(input)
+	d.compare("tailCarriesAtSign", input, oldStrict, tailCarriesAtSign(input))
+	if oldStrict {
+		d.outcomes["strict true"] = true
+	} else {
+		d.outcomes["strict false"] = true
+	}
+	for _, target := range []byte{'@', ':'} {
+		oldFound, oldAmbiguous := originalDecodesToTarget(input, target)
+		found, ambiguous := decodesToTarget(input, target)
+		d.compare("decodesToTarget("+string(target)+") found", input, oldFound, found)
+		d.compare("decodesToTarget("+string(target)+") ambiguous", input, oldAmbiguous, ambiguous)
+		switch {
+		case oldFound:
+			d.outcomes["lenient found"] = true
+		case oldAmbiguous:
+			d.outcomes["lenient ambiguous"] = true
+		default:
+			d.outcomes["lenient absent"] = true
+		}
+		if target == '@' && oldStrict && !oldFound && !oldAmbiguous {
+			d.outcomes["strategies diverge"] = true
+		}
+	}
+}
+
+// TestDecodeUntilMatchesTheLoopsItReplaced pins that merging tailCarriesAtSign and
+// decodesToTarget into decodeUntil changed no verdict on any input, in either
+// direction. The two differ on purpose (strict fails closed on a bad escape,
+// lenient skips it) and the fixed-point test means opposite things in each, so a
+// merge that swaps strategies or flips a verdict shows up here as a mismatch.
+func TestDecodeUntilMatchesTheLoopsItReplaced(t *testing.T) {
+	t.Parallel()
+	inputs := decodeDifferentialInputs()
+	tally := &decodeDiffTally{mismatches: map[string]int{}, outcomes: map[string]bool{}}
+	for _, input := range inputs {
+		tally.feed(input)
+	}
+	for name, n := range tally.mismatches {
+		t.Errorf("%s on %d of %d inputs", name, n, len(inputs))
+	}
+	for _, ex := range tally.examples {
+		t.Log(ex)
+	}
+	assertDecodePositiveControls(t, len(inputs), tally.outcomes)
+}
+
+// assertDecodePositiveControls guards the differential test against a vacuous
+// pass: enough inputs, every verdict of both strategies reached, and at least one
+// input on which the two strategies disagree, so swapping them would be seen.
+func assertDecodePositiveControls(t *testing.T, inputs int, outcomes map[string]bool) {
+	t.Helper()
+	const minInputs = 100000
+	if inputs <= minInputs {
+		t.Errorf("only %d differential inputs, want more than %d", inputs, minInputs)
+	}
+	for _, want := range []string{
+		"strict true", "strict false",
+		"lenient found", "lenient absent", "lenient ambiguous",
+		"strategies diverge",
+	} {
+		if !outcomes[want] {
+			t.Errorf("no input reached outcome %q, so the differential test cannot tell the loops apart", want)
+		}
 	}
 }
 
@@ -1112,18 +1327,22 @@ func TestRedactedHostPlaceholderLiteral(t *testing.T) {
 // position, rebuilding the string each time; that was measured at 1.15GB allocated
 // per call on a 64KB nested input, roughly 17500x the input (issue #62). safeHost
 // now decodes the whole span a fixed number of times instead, so allocation is a
-// small multiple of the input at ANY nesting depth. Both cases below measure 7.9x;
-// the 20x bound is deliberately loose so machine and Go-version differences cannot
-// flake it. Replacing maxDecodeRounds in decodesToContain with an unbounded loop is
-// the change this is meant to catch, and doing so measures 17632x (1.156GB on a
-// 64KB input), reproducing the issue #62 figure almost exactly.
-// Deliberately NOT t.Parallel: testing.Benchmark derives AllocedBytesPerOp from
-// process-wide runtime.MemStats deltas, so every allocation a concurrently running
-// parallel test makes inside the benchmark window is charged to this one. Measured
-// under the CI command (go test -race ./...) with t.Parallel on, the ratio rose
-// from 7.9x to 15.5x against the 20x bound, which a slower runner would push over.
-// Serial, it measures 7.88x with no run-to-run spread.
+// small multiple of the input at ANY nesting depth. Both cases below measure about
+// 7.9x; the 20x bound is deliberately loose so machine and Go-version differences
+// cannot flake it. Replacing the maxDecodeRounds bound in decodeUntil with an
+// unbounded loop is the change this is meant to catch; before the two decode loops
+// were merged that measured 17632x (1.156GB on a 64KB input), reproducing the issue
+// #62 figure almost exactly.
+//
+// The allocation is the TotalAlloc delta of a fixed number of calls, so the cost does
+// not depend on -benchtime. Deliberately NOT t.Parallel: MemStats is process-wide,
+// so every allocation a concurrently running parallel test makes inside the
+// measured window is charged to this one. With the earlier testing.Benchmark
+// measurement and t.Parallel on, the ratio rose from 7.9x to 15.5x against the 20x
+// bound under the CI command (go test -race ./...), which a slower runner would push
+// over. Serial, it measured 7.88x with no run-to-run spread.
 func TestSafeHostBoundsAllocationOnNestedEscapes(t *testing.T) {
+	const allocRuns = 10
 	cases := []struct {
 		name string
 		host string
@@ -1139,26 +1358,26 @@ func TestSafeHostBoundsAllocationOnNestedEscapes(t *testing.T) {
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
-			var got string
-			//nolint:thelper // this is the benchmark body itself, not a helper.
-			res := testing.Benchmark(func(b *testing.B) {
-				b.ReportAllocs()
-				for b.Loop() {
-					got = safeHost(tt.host)
-				}
-			})
-			// Positive control: a benchmark that never ran would report 0 B/op and pass
-			// the bound vacuously.
-			if res.N == 0 || got == "" {
-				t.Fatalf("benchmark did not run (N=%d, output %q)", res.N, got)
+			got := safeHost(tt.host) // warm-up, outside the measured window
+			runtime.GC()
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			for range allocRuns {
+				got = safeHost(tt.host)
+			}
+			runtime.ReadMemStats(&after)
+			perOp := (after.TotalAlloc - before.TotalAlloc) / allocRuns
+			// Positive control: a loop that measured nothing would pass the bound
+			// vacuously.
+			if perOp == 0 || got == "" {
+				t.Fatalf("nothing was measured (%d B/op, output %q)", perOp, got)
 			}
 			if strings.Contains(got, "secret") {
 				t.Errorf("safeHost leaked the password on %s: %.80q", tt.name, got)
 			}
-			if limit := int64(len(tt.host)) * 20; res.AllocedBytesPerOp() > limit {
+			if limit := uint64(len(tt.host)) * 20; perOp > limit {
 				t.Errorf("safeHost allocated %d B/op on a %d byte input (%.1fx), want at most %d B/op",
-					res.AllocedBytesPerOp(), len(tt.host),
-					float64(res.AllocedBytesPerOp())/float64(len(tt.host)), limit)
+					perOp, len(tt.host), float64(perOp)/float64(len(tt.host)), limit)
 			}
 		})
 	}
@@ -1228,6 +1447,40 @@ var credentialGridHosts = []string{
 	"[2001:db8::1]:8443", "[::1]",
 }
 
+// credentialGridPasswords are the passwords credentialHostGridSeparated combines
+// with every username, scheme, host and tail.
+// A password BEGINNING with "://" is deliberately absent: behind a scheme-shaped
+// username that is byte-for-byte a scheme://authority URL whose userinfo holds a
+// username and no password, which safeHost never masks. safeHost documents it.
+// Every other "//" placement is covered, including mid-password, which is the
+// realistic base64 case.
+var credentialGridPasswords = []string{
+	passwordMarker, "1234/" + passwordMarker, "1234?" + passwordMarker,
+	"1234#" + passwordMarker, "/" + passwordMarker, "?" + passwordMarker,
+	"#" + passwordMarker, "aB9/" + passwordMarker, passwordMarker + "/tail",
+	"1234/sec:" + passwordMarker, "pw/" + passwordMarker, "p@" + passwordMarker,
+	"pw//" + passwordMarker, "pw://" + passwordMarker, "aB9//" + passwordMarker,
+	// Marker AFTER an internal '@' and before a '/', '?' or '#'. url.Parse decodes
+	// the pre-'@' fragment as userinfo and reads the marker as the host, so
+	// url.Redacted masks only the fragment and the marker leaks; the marker-only
+	// assertion can finally see the family-1 class (issue #62).
+	"x@" + passwordMarker + "/p", "x@" + passwordMarker + "?q", "x@" + passwordMarker + "#f",
+	// Marker-before-delimiter passwords (issue #65 item 8). The fragment leads, so
+	// an output that echoes only the span ahead of the marker still trips the
+	// sweep. The last two put the fragment after the marker and after an internal
+	// raw '@', the geometry where the masker picks the earlier delimiter and leaves
+	// the rest of the password standing.
+	passwordFragment + "/" + passwordMarker, passwordFragment + "?" + passwordMarker,
+	passwordFragment + "#" + passwordMarker, passwordMarker + "/" + passwordFragment,
+	"p@" + passwordFragment + passwordMarker,
+	// Fragment before a RAW ':', marker after it. Combined with an encoded
+	// separator this is the only shape that exposes the last #75 family: Go splits
+	// on the raw colon, so url.Redacted masks the marker and echoes everything in
+	// front of it, and a marker-only assertion sees a correctly redacted string.
+	// Without this row the 238464-row sweep passes while the password leaks.
+	passwordFragment + ":" + passwordMarker,
+}
+
 // credentialHostGrid builds credential-shaped host URLs by combining a scheme, a
 // username, a password holding passwordMarker, a host and a trailing path, query or
 // fragment. It covers the placements url.Parse mis-reads: an unencoded '/', '?' or
@@ -1263,43 +1516,12 @@ func credentialHostGridSeparated(sep, join string) []string {
 		"admin", "us/er", "us?er", "us#er", "us.er", "[user", "us[er",
 		"user@corp.com", "a@b",
 	}
-	// A password BEGINNING with "://" is deliberately absent: behind a scheme-shaped
-	// username that is byte-for-byte a scheme://authority URL whose userinfo holds a
-	// username and no password, which safeHost never masks. safeHost documents it.
-	// Every other "//" placement is covered, including mid-password, which is the
-	// realistic base64 case.
-	passwords := []string{
-		passwordMarker, "1234/" + passwordMarker, "1234?" + passwordMarker,
-		"1234#" + passwordMarker, "/" + passwordMarker, "?" + passwordMarker,
-		"#" + passwordMarker, "aB9/" + passwordMarker, passwordMarker + "/tail",
-		"1234/sec:" + passwordMarker, "pw/" + passwordMarker, "p@" + passwordMarker,
-		"pw//" + passwordMarker, "pw://" + passwordMarker, "aB9//" + passwordMarker,
-		// Marker AFTER an internal '@' and before a '/', '?' or '#'. url.Parse decodes
-		// the pre-'@' fragment as userinfo and reads the marker as the host, so
-		// url.Redacted masks only the fragment and the marker leaks; the marker-only
-		// assertion can finally see the family-1 class (issue #62).
-		"x@" + passwordMarker + "/p", "x@" + passwordMarker + "?q", "x@" + passwordMarker + "#f",
-		// Marker-before-delimiter passwords (issue #65 item 8). The fragment leads, so
-		// an output that echoes only the span ahead of the marker still trips the
-		// sweep. The last two put the fragment after the marker and after an internal
-		// raw '@', the geometry where the masker picks the earlier delimiter and leaves
-		// the rest of the password standing.
-		passwordFragment + "/" + passwordMarker, passwordFragment + "?" + passwordMarker,
-		passwordFragment + "#" + passwordMarker, passwordMarker + "/" + passwordFragment,
-		"p@" + passwordFragment + passwordMarker,
-		// Fragment before a RAW ':', marker after it. Combined with an encoded
-		// separator this is the only shape that exposes the last #75 family: Go splits
-		// on the raw colon, so url.Redacted masks the marker and echoes everything in
-		// front of it, and a marker-only assertion sees a correctly redacted string.
-		// Without this row the 238464-row sweep passes while the password leaks.
-		passwordFragment + ":" + passwordMarker,
-	}
 	hosts := credentialGridHosts
 	tails := []string{"", "/mon", "?q=1", "#f", "/a@b", "/d:" + passwordMarker + "@f"}
 
-	userinfos := make([]string, 0, len(usernames)*len(passwords))
+	userinfos := make([]string, 0, len(usernames)*len(credentialGridPasswords))
 	for _, username := range usernames {
-		for _, password := range passwords {
+		for _, password := range credentialGridPasswords {
 			userinfos = append(userinfos, username+sep+password)
 		}
 	}
@@ -1374,6 +1596,10 @@ func TestDisplayHost(t *testing.T) {
 		{"fails closed on a double-encoded at sign", "https://admin:1234/secret%2540centreon.example.com", redactedHostPlaceholder},
 		{"fails closed on a triple-encoded at sign", "https://admin:1234/secret%252540centreon.example.com", redactedHostPlaceholder},
 		{"fails closed when the encoding outruns the unescape bound", "https://admin:1234/secret%25252540centreon.example.com", redactedHostPlaceholder},
+		// The row above puts its '@' exactly at the bound. This one never shows an '@':
+		// every round still changes the tail, so only the exhaustion exit of
+		// decodeUntil answers, and answering "absent" there would echo "https://admin:1234".
+		{"fails closed when a tail is still escaped after the last decode round", "https://admin:1234/secret%25252525", redactedHostPlaceholder},
 		// The encoded delimiter can also sit, still encoded, INSIDE the span url.Parse
 		// accepted as the host, with no '/', '?' or '#' after it (issue #70). authorityTail
 		// is empty for these, so the guard scans afterAuthorityDelimiter's span (which
@@ -1422,6 +1648,16 @@ func TestDisplayHost(t *testing.T) {
 		// row pins.
 		{"keeps a bracketed ipv6 host", "https://[::1]:8443", "https://[::1]:8443"},
 		{"keeps a bracketed ipv6 host despite an at sign in the path", "https://[::1]:8443/path@x", "https://[::1]:8443"},
+		// url.Parse accepts nearly anything in an IPv6 zone, decoded into u.Host, so
+		// the zone is echoed only when it is made of RFC 6874 unreserved bytes. A ':'
+		// can spell a credential, non-ASCII is outside the unreserved set, and a ']' inside
+		// the zone must not end the check early.
+		{"fails closed on a zone holding a colon", "https://[fe80::1%25user:pw]/x@centreon.example.com", redactedHostPlaceholder},
+		{"fails closed on a non-ASCII zone", "https://[fe80::1%25\u00e4]", redactedHostPlaceholder},
+		{"fails closed on a zone holding a closing bracket", "https://[fe80::1%25a]b]", redactedHostPlaceholder},
+		{"fails closed on a zone holding a space", "https://[fe80::1%25a%20b]", redactedHostPlaceholder},
+		{"keeps a numeric zone", "https://[fe80::1%2512]", "https://[fe80::1%12]"},
+		{"keeps a zone made of every RFC 6874 unreserved character", "https://[fe80::1%25aZ0-._~]:8443", "https://[fe80::1%aZ0-._~]:8443"},
 		// An '@' INSIDE the authority needs no guard: url.Parse splits at the last one,
 		// so the earlier ones belong to the userinfo it decoded and the host is sound.
 		// These pin the availability half, which a rule counting every '@' would break.
