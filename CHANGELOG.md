@@ -54,6 +54,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Cloud from the `host` key Cloud sends.
 - CI pins golangci-lint v2.16.0. The `/health` handler logs a failed write
   at debug level instead of discarding the error.
+- `centreon_service_create` no longer takes `alias`. Centreon's service create
+  schemas, on-premises and Cloud, define no alias and refuse fields they do not
+  define, so a call that set it could not succeed.
 
 ### Fixed
 
@@ -70,6 +73,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   anywhere. The search used to end in an escaped `%` with no wildcard after
   it, so it matched only names ending in a literal `%`, and
   `centreon_command_list` refused it on Centreon 26.10.
+- `centreon_resource_acknowledge`, `centreon_resource_downtime`,
+  `centreon_resource_check`, `centreon_resource_submit` and
+  `centreon_resource_comment` check `type` before calling Centreon and refuse
+  anything other than `host`, `service` or `metaservice`. Centreon does not
+  reject an unknown type on every one of these endpoints, so the tool could
+  report success for an action that was never taken. The `type` description no
+  longer ends in the literal text `,enum=host,enum=service`.
+- `normalCheckInterval` and `retryCheckInterval` on `centreon_host_update` and
+  `centreon_service_update` are described in interval-length units (60 seconds
+  each with Centreon's default `interval_length`) instead of seconds, and
+  `centreon_host_template_update` and `centreon_service_template_update` now
+  state the same unit.
 
 ## [2.1.0] - 2026-12-11
 

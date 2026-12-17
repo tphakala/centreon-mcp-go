@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -35,6 +36,14 @@ func checkToolTDQS(t *testing.T, tool *mcp.Tool) {
 		if strings.ContainsRune(field, emDash) || strings.ContainsRune(field, enDash) {
 			t.Errorf("%s: contains em/en dash: %q", name, field)
 		}
+	}
+
+	// jsonschema-go has no enum tag syntax: an "enum=" fragment in a struct tag
+	// is copied into the description verbatim instead of producing an enum.
+	if schema, err := json.Marshal(tool.InputSchema); err != nil {
+		t.Errorf("%s: marshal input schema: %v", name, err)
+	} else if strings.Contains(string(schema), "enum=") {
+		t.Errorf("%s: input schema contains literal enum= text: %s", name, schema)
 	}
 
 	readOnly := tool.Annotations.ReadOnlyHint

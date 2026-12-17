@@ -2,7 +2,10 @@ package tools
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -14,38 +17,57 @@ import (
 func RegisterOperationsTools(s *Registrar, client *centreon.Client, logger *slog.Logger) {
 	addTool(s, &mcp.Tool{
 		Name:        "centreon_resource_acknowledge",
-		Description: "Acknowledge an active problem on a monitored host or service so Centreon stops repeat notifications while someone investigates, identifying the resource by type (host or service) and id, plus the parent host id for a service, and attaching a required comment. Use this for an ongoing incident; use centreon_resource_downtime to silence a resource during planned maintenance, or centreon_resource_comment to annotate without suppressing notifications. Optional flags keep the acknowledgement sticky until recovery, notify contacts, and persist the comment; clear it later with centreon_acknowledgement_host_cancel or centreon_acknowledgement_service_cancel. Writes to Centreon.",
+		Description: "Acknowledge an active problem on a monitored host or service so Centreon stops repeat notifications while someone investigates, identifying the resource by type (host, service, or metaservice) and id, plus the parent host id for a service, and attaching a required comment. Use this for an ongoing incident; use centreon_resource_downtime to silence a resource during planned maintenance, or centreon_resource_comment to annotate without suppressing notifications. Optional flags keep the acknowledgement sticky until recovery, notify contacts, and persist the comment; clear a host or service acknowledgement later with centreon_acknowledgement_host_cancel or centreon_acknowledgement_service_cancel. Writes to Centreon.",
 		Annotations: createTool("Acknowledge resource"),
 	}, bulkAcknowledgeHandler(client, logger))
 
 	addTool(s, &mcp.Tool{
 		Name:        "centreon_resource_downtime",
-		Description: "Schedule a maintenance downtime window on a monitored host or service to suppress its alerts and notifications between an RFC3339 start and end time, identifying the resource by type (host or service) and id, plus the parent host id for a service. Use this for planned maintenance; use centreon_resource_acknowledge to silence an unplanned problem that is already active. Fixed downtime covers the whole window while flexible downtime starts on the first problem and runs for the given duration; cancel it with centreon_downtime_host_cancel or centreon_downtime_service_cancel. Writes to Centreon.",
+		Description: "Schedule a maintenance downtime window on a monitored host or service to suppress its alerts and notifications between an RFC3339 start and end time, identifying the resource by type (host, service, or metaservice) and id, plus the parent host id for a service. Use this for planned maintenance; use centreon_resource_acknowledge to silence an unplanned problem that is already active. Fixed downtime covers the whole window while flexible downtime starts on the first problem and runs for the given duration; cancel a host or service downtime with centreon_downtime_host_cancel or centreon_downtime_service_cancel. Writes to Centreon.",
 		Annotations: createTool("Schedule resource downtime"),
 	}, bulkDowntimeHandler(client, logger))
 
 	addTool(s, &mcp.Tool{
 		Name:        "centreon_resource_check",
-		Description: "Force the monitoring engine to run an active check of a host or service right now instead of waiting for its next scheduled check, identifying the resource by type (host or service) and id, plus the parent host id for a service. Use this to refresh state on demand after a suspected recovery; use centreon_resource_submit instead to push an externally computed result rather than triggering the engine's own check. The check runs asynchronously and updates the resource's live status and output once it completes. Writes to Centreon.",
+		Description: "Force the monitoring engine to run an active check of a host or service right now instead of waiting for its next scheduled check, identifying the resource by type (host, service, or metaservice) and id, plus the parent host id for a service. Use this to refresh state on demand after a suspected recovery; use centreon_resource_submit instead to push an externally computed result rather than triggering the engine's own check. The check runs asynchronously and updates the resource's live status and output once it completes. Writes to Centreon.",
 		Annotations: forceCheckTool("Force resource check"),
 	}, bulkCheckHandler(client, logger))
 
 	addTool(s, &mcp.Tool{
 		Name:        "centreon_resource_submit",
-		Description: "Submit a passive check result for a host or service, setting its status (0=OK/UP, 1=WARNING/DOWN, 2=CRITICAL/UNREACHABLE, 3=UNKNOWN) with an output message and optional performance data, identifying the resource by type (host or service) and id, plus the parent host id for a service. Use this to report a result computed outside Centreon; use centreon_resource_check instead to make the engine run its own active check. The submitted status and output immediately replace the resource's live state without the engine re-checking it. Writes to Centreon.",
+		Description: "Submit a passive check result for a host or service, setting its status (0=OK/UP, 1=WARNING/DOWN, 2=CRITICAL/UNREACHABLE, 3=UNKNOWN) with an output message and optional performance data, identifying the resource by type (host, service, or metaservice) and id, plus the parent host id for a service. Use this to report a result computed outside Centreon; use centreon_resource_check instead to make the engine run its own active check. The submitted status and output immediately replace the resource's live state without the engine re-checking it. Writes to Centreon.",
 		Annotations: updateTool("Submit check result"),
 	}, bulkSubmitHandler(client, logger))
 
 	addTool(s, &mcp.Tool{
 		Name:        "centreon_resource_comment",
-		Description: "Attach a free-text comment to a monitored host or service to record context for operators, identifying the resource by type (host or service) and id, plus the parent host id for a service. Use this to annotate a resource without changing its state; use centreon_resource_acknowledge instead when you also want to suppress notifications for an active problem. The comment appears in the resource timeline and does not affect checks or alerting. Writes to Centreon.",
+		Description: "Attach a free-text comment to a monitored host or service to record context for operators, identifying the resource by type (host, service, or metaservice) and id, plus the parent host id for a service. Use this to annotate a resource without changing its state; use centreon_resource_acknowledge instead when you also want to suppress notifications for an active problem. The comment appears in the resource timeline and does not affect checks or alerting. Writes to Centreon.",
 		Annotations: createTool("Comment on resource"),
 	}, bulkCommentHandler(client, logger))
 }
 
+// resourceTypes is the set of resource types the Centreon write endpoints
+// behind the five resource operation tools act on. Evidence: centreon/centreon
+// dev-25.10.x at 5923ce6a, where Centreon\Domain\Monitoring\Resource defines
+// TYPE_SERVICE, TYPE_HOST and TYPE_META ("metaservice") and each of the
+// acknowledge, downtime, check, submit and comment endpoints has a TYPE_META
+// branch. The JSON validators for those endpoints only require a string, and
+// several endpoints answer 204 for an unknown type, so the tools check it here.
+// Centreon compares with ===, so the match is case-sensitive.
+var resourceTypes = []string{"host", "service", "metaservice"}
+
+// validateResourceType refuses a type outside resourceTypes before any Centreon
+// request is made.
+func validateResourceType(t string) error {
+	if slices.Contains(resourceTypes, t) {
+		return nil
+	}
+	return fmt.Errorf("invalid type %q: must be one of %s", t, strings.Join(resourceTypes, ", "))
+}
+
 // BulkAcknowledgeInput is the input for the centreon_resource_acknowledge tool.
 type BulkAcknowledgeInput struct {
-	Type                string `json:"type"                          jsonschema:"Resource type: host or service,enum=host,enum=service"`
+	Type                string `json:"type"                          jsonschema:"Resource type: host, service, or metaservice"`
 	ID                  int    `json:"id"                            jsonschema:"Resource ID"`
 	ParentID            int    `json:"parentID,omitempty"            jsonschema:"Parent host ID (required for services)"`
 	Comment             string `json:"comment"                       jsonschema:"Acknowledgement comment"`
@@ -57,6 +79,10 @@ type BulkAcknowledgeInput struct {
 func bulkAcknowledgeHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in BulkAcknowledgeInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in BulkAcknowledgeInput) (*mcp.CallToolResult, any, error) {
 		ctx = centreon.WithToolName(ctx, "centreon_resource_acknowledge")
+		if err := validateResourceType(in.Type); err != nil {
+			res, anyVal := errorResult("%v", err)
+			return res, anyVal, nil
+		}
 		logger.Info("centreon_resource_acknowledge", "type", in.Type, "id", in.ID, "comment", in.Comment)
 		ref := centreon.ResourceRef{Type: in.Type, ID: in.ID}
 		if in.ParentID != 0 {
@@ -82,7 +108,7 @@ func bulkAcknowledgeHandler(client *centreon.Client, logger *slog.Logger) func(c
 
 // BulkDowntimeInput is the input for the centreon_resource_downtime tool.
 type BulkDowntimeInput struct {
-	Type      string `json:"type"                jsonschema:"Resource type: host or service,enum=host,enum=service"`
+	Type      string `json:"type"                jsonschema:"Resource type: host, service, or metaservice"`
 	ID        int    `json:"id"                  jsonschema:"Resource ID"`
 	ParentID  int    `json:"parentID,omitempty"  jsonschema:"Parent host ID (required for services)"`
 	Comment   string `json:"comment"             jsonschema:"Downtime comment"`
@@ -95,6 +121,10 @@ type BulkDowntimeInput struct {
 func bulkDowntimeHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in BulkDowntimeInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in BulkDowntimeInput) (*mcp.CallToolResult, any, error) {
 		ctx = centreon.WithToolName(ctx, "centreon_resource_downtime")
+		if err := validateResourceType(in.Type); err != nil {
+			res, anyVal := errorResult("%v", err)
+			return res, anyVal, nil
+		}
 		logger.Info("centreon_resource_downtime", "type", in.Type, "id", in.ID, "start", in.StartTime, "end", in.EndTime)
 		startTime, err := time.Parse(time.RFC3339, in.StartTime)
 		if err != nil {
@@ -135,7 +165,7 @@ func bulkDowntimeHandler(client *centreon.Client, logger *slog.Logger) func(ctx 
 
 // BulkCheckInput is the input for the centreon_resource_check tool.
 type BulkCheckInput struct {
-	Type     string `json:"type"               jsonschema:"Resource type: host or service,enum=host,enum=service"`
+	Type     string `json:"type"               jsonschema:"Resource type: host, service, or metaservice"`
 	ID       int    `json:"id"                 jsonschema:"Resource ID"`
 	ParentID int    `json:"parentID,omitempty" jsonschema:"Parent host ID (required for services)"`
 }
@@ -143,6 +173,10 @@ type BulkCheckInput struct {
 func bulkCheckHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in BulkCheckInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in BulkCheckInput) (*mcp.CallToolResult, any, error) {
 		ctx = centreon.WithToolName(ctx, "centreon_resource_check")
+		if err := validateResourceType(in.Type); err != nil {
+			res, anyVal := errorResult("%v", err)
+			return res, anyVal, nil
+		}
 		logger.Info("centreon_resource_check", "type", in.Type, "id", in.ID)
 		ref := centreon.ResourceRef{Type: in.Type, ID: in.ID}
 		if in.ParentID != 0 {
@@ -164,7 +198,7 @@ func bulkCheckHandler(client *centreon.Client, logger *slog.Logger) func(ctx con
 
 // BulkSubmitInput is the input for the centreon_resource_submit tool.
 type BulkSubmitInput struct {
-	Type     string `json:"type"               jsonschema:"Resource type: host or service,enum=host,enum=service"`
+	Type     string `json:"type"               jsonschema:"Resource type: host, service, or metaservice"`
 	ID       int    `json:"id"                 jsonschema:"Resource ID"`
 	ParentID int    `json:"parentID,omitempty" jsonschema:"Parent host ID (required for services)"`
 	Status   int    `json:"status"             jsonschema:"Check result status (0=OK/UP, 1=WARNING/DOWN, 2=CRITICAL/UNREACHABLE, 3=UNKNOWN)"`
@@ -175,6 +209,10 @@ type BulkSubmitInput struct {
 func bulkSubmitHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in BulkSubmitInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in BulkSubmitInput) (*mcp.CallToolResult, any, error) {
 		ctx = centreon.WithToolName(ctx, "centreon_resource_submit")
+		if err := validateResourceType(in.Type); err != nil {
+			res, anyVal := errorResult("%v", err)
+			return res, anyVal, nil
+		}
 		logger.Info("centreon_resource_submit", "type", in.Type, "id", in.ID, "status", in.Status)
 		var parent *centreon.ParentRef
 		if in.ParentID != 0 {
@@ -205,7 +243,7 @@ func bulkSubmitHandler(client *centreon.Client, logger *slog.Logger) func(ctx co
 
 // BulkCommentInput is the input for the centreon_resource_comment tool.
 type BulkCommentInput struct {
-	Type     string `json:"type"               jsonschema:"Resource type: host or service,enum=host,enum=service"`
+	Type     string `json:"type"               jsonschema:"Resource type: host, service, or metaservice"`
 	ID       int    `json:"id"                 jsonschema:"Resource ID"`
 	ParentID int    `json:"parentID,omitempty" jsonschema:"Parent host ID (required for services)"`
 	Comment  string `json:"comment"            jsonschema:"Comment text"`
@@ -214,6 +252,10 @@ type BulkCommentInput struct {
 func bulkCommentHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in BulkCommentInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in BulkCommentInput) (*mcp.CallToolResult, any, error) {
 		ctx = centreon.WithToolName(ctx, "centreon_resource_comment")
+		if err := validateResourceType(in.Type); err != nil {
+			res, anyVal := errorResult("%v", err)
+			return res, anyVal, nil
+		}
 		logger.Info("centreon_resource_comment", "type", in.Type, "id", in.ID, "comment", in.Comment)
 		ref := centreon.ResourceRef{Type: in.Type, ID: in.ID}
 		if in.ParentID != 0 {

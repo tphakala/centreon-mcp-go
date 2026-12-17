@@ -191,8 +191,8 @@ type UpdateHostInput struct {
 	Address             *string `json:"address,omitempty"               jsonschema:"Host IP address or FQDN"`
 	CheckCommandID      *int    `json:"checkCommandID,omitempty"        jsonschema:"Check command ID"`
 	MaxCheckAttempts    *int    `json:"maxCheckAttempts,omitempty"      jsonschema:"Maximum check attempts"`
-	NormalCheckInterval *int    `json:"normalCheckInterval,omitempty"   jsonschema:"Normal check interval in seconds"`
-	RetryCheckInterval  *int    `json:"retryCheckInterval,omitempty"    jsonschema:"Retry check interval in seconds"`
+	NormalCheckInterval *int    `json:"normalCheckInterval,omitempty"   jsonschema:"Normal check interval, in interval-length units (60 seconds each with Centreon's default interval_length)"`
+	RetryCheckInterval  *int    `json:"retryCheckInterval,omitempty"    jsonschema:"Retry check interval, in interval-length units (60 seconds each with Centreon's default interval_length)"`
 	ActiveCheckEnabled  *int    `json:"activeCheckEnabled,omitempty"    jsonschema:"Active check toggle (0=default, 1=enabled, 2=disabled)"`
 	IsActivated         *bool   `json:"isActivated,omitempty"           jsonschema:"Whether the host is activated"`
 	Comment             *string `json:"comment,omitempty"               jsonschema:"Host comment"`
@@ -809,8 +809,8 @@ type UpdateHostTemplateInput struct {
 	CheckCommandArgs    *[]string `json:"checkCommandArgs,omitempty"    jsonschema:"Check command arguments, replacing the current ones"`
 	CheckTimeperiodID   *int      `json:"checkTimeperiodID,omitempty"   jsonschema:"Check time period ID"`
 	MaxCheckAttempts    *int      `json:"maxCheckAttempts,omitempty"    jsonschema:"Maximum check attempts"`
-	NormalCheckInterval *int      `json:"normalCheckInterval,omitempty" jsonschema:"Normal check interval"`
-	RetryCheckInterval  *int      `json:"retryCheckInterval,omitempty"  jsonschema:"Retry check interval"`
+	NormalCheckInterval *int      `json:"normalCheckInterval,omitempty" jsonschema:"Normal check interval, in interval-length units (60 seconds each with Centreon's default interval_length)"`
+	RetryCheckInterval  *int      `json:"retryCheckInterval,omitempty"  jsonschema:"Retry check interval, in interval-length units (60 seconds each with Centreon's default interval_length)"`
 	Templates           *[]int    `json:"templates,omitempty"           jsonschema:"Parent host template IDs that replace all current parents, in inheritance order. Repeated IDs are removed; an empty list removes every parent"`
 	Categories          *[]int    `json:"categories,omitempty"          jsonschema:"Host category IDs that replace the current categories"`
 
