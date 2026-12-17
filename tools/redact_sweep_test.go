@@ -128,8 +128,8 @@ var sweepSchemaKeywords = []string{"type", "description", "properties", "require
 //
 // It covers the error path of the first Centreon call each tool makes with
 // required-only arguments. Code that runs only after a 404 or after an earlier
-// successful call is not reachable through a transport that always fails, and
-// the per-handler tests with stubbed client functions cover those paths.
+// successful call is not reachable through a transport that always fails, so
+// this test does not cover it.
 func TestAllTools_ErrorNeverEchoesCredential(t *testing.T) {
 	var trips atomic.Int64
 	client, err := centreon.NewClient(
