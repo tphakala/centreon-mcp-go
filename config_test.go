@@ -1,9 +1,11 @@
 package main
 
 import (
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1018,6 +1020,176 @@ func countContaining(rows []string, sub string) int {
 		}
 	}
 	return n
+}
+
+// originalTailCarriesAtSign and originalDecodesToTarget are frozen copies of the
+// two bounded decode loops that decodeUntil replaced. They are the oracles for
+// TestDecodeUntilMatchesTheLoopsItReplaced and must not be edited: a change here
+// would move the oracle along with the code it checks. originalDecodesToTarget
+// calls the production decodeLenient, which the merge did not change in behaviour.
+func originalTailCarriesAtSign(tail string) bool {
+	for range maxDecodeRounds {
+		if strings.ContainsRune(tail, '@') {
+			return true
+		}
+		if !strings.ContainsRune(tail, '%') {
+			return false
+		}
+		next, err := url.PathUnescape(tail)
+		if err != nil || next == tail {
+			return true
+		}
+		tail = next
+	}
+	return true
+}
+
+func originalDecodesToTarget(s string, target byte) (found, ambiguous bool) {
+	for range maxDecodeRounds {
+		if strings.IndexByte(s, target) >= 0 {
+			return true, false
+		}
+		next := decodeLenient(s)
+		if next == s {
+			return false, false // decoding is complete and target never appeared
+		}
+		s = next
+	}
+	return false, true
+}
+
+// decodeDifferentialInputs returns the deduplicated inputs the differential test
+// feeds both decoders: the spans production passes in for every sweep row, every
+// concatenation of up to four escape-shaped tokens, and a few named witnesses.
+func decodeDifferentialInputs() []string {
+	seen := make(map[string]struct{})
+	var inputs []string
+	add := func(s string) {
+		if _, dup := seen[s]; !dup {
+			seen[s] = struct{}{}
+			inputs = append(inputs, s)
+		}
+	}
+	for _, f := range credentialSweepFamilies() {
+		for _, row := range f.rows {
+			add(row)
+			add(afterAuthorityDelimiter(row))
+			add(authorityTail(row))
+		}
+	}
+	// Nested escapes (%252540), digit-encoded ones (%25%34%30, %2534%30), malformed
+	// ones (%zz, %4w, %%3440, a trailing %) and mixes of them.
+	tokens := []string{"%", "25", "40", "3A", "3a", "34", "30", "zz", "4w", "@", ":", "/"}
+	level := []string{""}
+	for range 4 {
+		next := make([]string, 0, len(level)*len(tokens))
+		for _, prefix := range level {
+			add(prefix)
+			for _, tok := range tokens {
+				next = append(next, prefix+tok)
+			}
+		}
+		level = next
+	}
+	for _, s := range level {
+		add(s)
+	}
+	// Strict exhaustion, strict undecodable after one round, and a lone bad escape.
+	add("/100%2525252525252525")
+	add("/100%25")
+	add("%zz")
+	return inputs
+}
+
+// decodeDiffTally counts disagreements between a decoder and its oracle, per
+// direction, and records which outcomes the inputs reached.
+type decodeDiffTally struct {
+	mismatches map[string]int
+	examples   []string
+	outcomes   map[string]bool
+}
+
+func (d *decodeDiffTally) compare(name, input string, old, got bool) {
+	if old == got {
+		return
+	}
+	dir := "old=true new=false"
+	if got {
+		dir = "old=false new=true"
+	}
+	d.mismatches[name+" "+dir]++
+	const maxExamples = 10
+	if len(d.examples) < maxExamples {
+		d.examples = append(d.examples, name+" "+dir+": "+strconv.Quote(input))
+	}
+}
+
+func (d *decodeDiffTally) feed(input string) {
+	oldStrict := originalTailCarriesAtSign(input)
+	d.compare("tailCarriesAtSign", input, oldStrict, tailCarriesAtSign(input))
+	if oldStrict {
+		d.outcomes["strict true"] = true
+	} else {
+		d.outcomes["strict false"] = true
+	}
+	for _, target := range []byte{'@', ':'} {
+		oldFound, oldAmbiguous := originalDecodesToTarget(input, target)
+		found, ambiguous := decodesToTarget(input, target)
+		d.compare("decodesToTarget("+string(target)+") found", input, oldFound, found)
+		d.compare("decodesToTarget("+string(target)+") ambiguous", input, oldAmbiguous, ambiguous)
+		switch {
+		case oldFound:
+			d.outcomes["lenient found"] = true
+		case oldAmbiguous:
+			d.outcomes["lenient ambiguous"] = true
+		default:
+			d.outcomes["lenient absent"] = true
+		}
+		if target == '@' && oldStrict && !oldFound && !oldAmbiguous {
+			d.outcomes["strategies diverge"] = true
+		}
+	}
+}
+
+// TestDecodeUntilMatchesTheLoopsItReplaced pins that merging tailCarriesAtSign and
+// decodesToTarget into decodeUntil changed no verdict on any input, in either
+// direction. The two differ on purpose (strict fails closed on a bad escape,
+// lenient skips it) and the fixed-point test means opposite things in each, so a
+// merge that swaps strategies or flips a verdict shows up here as a mismatch.
+func TestDecodeUntilMatchesTheLoopsItReplaced(t *testing.T) {
+	t.Parallel()
+	inputs := decodeDifferentialInputs()
+	tally := &decodeDiffTally{mismatches: map[string]int{}, outcomes: map[string]bool{}}
+	for _, input := range inputs {
+		tally.feed(input)
+	}
+	for name, n := range tally.mismatches {
+		t.Errorf("%s on %d of %d inputs", name, n, len(inputs))
+	}
+	for _, ex := range tally.examples {
+		t.Log(ex)
+	}
+	assertDecodePositiveControls(t, len(inputs), tally.outcomes)
+}
+
+// assertDecodePositiveControls guards the differential test against a vacuous
+// pass: enough inputs, every verdict of both strategies reached, and at least one
+// input on which the two strategies disagree, so swapping them would be seen.
+func assertDecodePositiveControls(t *testing.T, inputs int, outcomes map[string]bool) {
+	t.Helper()
+	const minInputs = 100000
+	if inputs <= minInputs {
+		t.Errorf("only %d differential inputs, want more than %d", inputs, minInputs)
+	}
+	for _, want := range []string{
+		"strict true", "strict false",
+		"lenient found", "lenient absent", "lenient ambiguous",
+		"strategies diverge",
+	} {
+		if !outcomes[want] {
+			t.Errorf("no input reached outcome %q, so the differential test cannot tell the loops apart", want)
+		}
+	}
 }
 
 // namesAnIntendedHost reports whether out is exactly a scheme plus one of the
