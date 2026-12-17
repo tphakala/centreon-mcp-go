@@ -31,6 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- In HTTP env mode the MCP server and its tool registry are built once at
+  startup and shared by every session, instead of once per session. Gateway
+  mode still builds one per session from that session's headers (#94).
 - Updated `centreon-go-client` to v2.6.0.
 - The MCP Go SDK is updated to v1.9.1, along with the indirect
   `github.com/google/jsonschema-go`, `golang.org/x/sys` and
