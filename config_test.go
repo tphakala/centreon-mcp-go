@@ -915,26 +915,16 @@ func TestSafeHost(t *testing.T) {
 	}
 }
 
-// TestSafeHostNeverLeaksPassword sweeps a constructed grid of credential-shaped
-// hosts and asserts the invariant the row table can only sample: a marker placed in
-// password position never survives safeHost. Both issues in this area (#41 and #55)
-// turned up shapes the hand-written rows missed, so the class is pinned by varying
-// every placement that moves the authority split rather than by enumeration. A
-// constructed grid is used rather than go test -fuzz because it is deterministic,
-// needs no corpus in the repo, and runs in ordinary CI; a fuzz target could build
-// the same oracle from separate username and password arguments, so the oracle is
-// not the reason.
-func TestSafeHostNeverLeaksPassword(t *testing.T) {
-	t.Parallel()
-	// Each family is asserted to contribute rows BEFORE being swept. Checking only
-	// the first builder's length, as this test used to, left every later family free
-	// to contribute nothing while the absence assertion still reported success: a
-	// vacuous pass is exactly the failure mode a pure absence assertion cannot see,
-	// and appending to an already-large slice hides it.
-	families := []struct {
-		name string
-		rows []string
-	}{
+// credentialFamily is one builder's rows in the safeHost credential sweep.
+type credentialFamily struct {
+	name string
+	rows []string
+}
+
+// credentialSweepFamilies returns every family TestSafeHostNeverLeaksPassword
+// sweeps, so the decoder differential test covers exactly the same inputs.
+func credentialSweepFamilies() []credentialFamily {
+	return []credentialFamily{
 		// The raw '@' credential form, and the percent-encoded delimiter of issue #62
 		// once and twice encoded. The encoded ones carry no raw '@' at all, so before
 		// that fix safeHost either returned them unchanged or masked to a non-existent
@@ -957,24 +947,54 @@ func TestSafeHostNeverLeaksPassword(t *testing.T) {
 		{"%3A separator, %40 delimiter", credentialHostGridSeparated("%3A", "%40")},
 		{"%253A separator", credentialHostGridSeparated("%253A", "@")},
 	}
+}
+
+// TestSafeHostNeverLeaksPassword sweeps a constructed grid of credential-shaped
+// hosts and asserts the invariant the row table can only sample: a marker placed in
+// password position never survives safeHost. Both issues in this area (#41 and #55)
+// turned up shapes the hand-written rows missed, so the class is pinned by varying
+// every placement that moves the authority split rather than by enumeration. A
+// constructed grid is used rather than go test -fuzz because it is deterministic,
+// needs no corpus in the repo, and runs in ordinary CI; a fuzz target could build
+// the same oracle from separate username and password arguments, so the oracle is
+// not the reason.
+func TestSafeHostNeverLeaksPassword(t *testing.T) {
+	t.Parallel()
+	// Each family is asserted to contribute rows BEFORE being swept. Checking only
+	// the first builder's length, as this test used to, left every later family free
+	// to contribute nothing while the absence assertion still reported success: a
+	// vacuous pass is exactly the failure mode a pure absence assertion cannot see,
+	// and appending to an already-large slice hides it.
+	families := credentialSweepFamilies()
 	var grid []string
 	for _, f := range families {
 		if len(f.rows) < 1000 {
 			t.Fatalf("family %q contributed %d hosts, expected a full grid", f.name, len(f.rows))
 		}
+		// Positive control for the fragment half of the assertion below. Without it
+		// that half passes vacuously if the marker-before-delimiter passwords are ever
+		// dropped from the builder, which is exactly the blindspot issue #65 item 8
+		// records: every original grid password put the marker last, so an output that
+		// echoed the span BEFORE the marker satisfied a marker-only assertion. The
+		// check is a ratio, so it survives growth of every other grid axis, and exact,
+		// so losing or adding any one fragment password fails it. The six are
+		// passwordFragment joined to passwordMarker by "/", "?", "#" and ":", the
+		// marker followed by "/" and the fragment, and "p@" before the fragment.
+		const wantFragmentPasswords = 6
+		fragmentRows := countContaining(f.rows, passwordFragment)
+		if fragmentRows*len(credentialGridPasswords) != wantFragmentPasswords*len(f.rows) {
+			t.Fatalf("family %q: %d of %d rows carry the fragment, want exactly %d of %d passwords to carry it, the builder lost or gained a marker-before-delimiter password",
+				f.name, fragmentRows, len(f.rows), wantFragmentPasswords, len(credentialGridPasswords))
+		}
 		grid = append(grid, f.rows...)
 	}
 
-	fragmentRows := 0
 	failures := 0
 	for _, host := range grid {
 		// Positive control: the input must actually carry the marker, otherwise
 		// asserting its absence from the output proves nothing.
 		if !strings.Contains(host, passwordMarker) {
 			t.Fatalf("grid host %q does not contain the marker, the builder is wrong", host)
-		}
-		if strings.Contains(host, passwordFragment) {
-			fragmentRows++
 		}
 		if got := safeHost(host); strings.Contains(got, passwordMarker) || strings.Contains(got, passwordFragment) {
 			failures++
@@ -987,14 +1007,17 @@ func TestSafeHostNeverLeaksPassword(t *testing.T) {
 	if failures > 20 {
 		t.Errorf("safeHost leaked the password in %d of %d grid hosts", failures, len(grid))
 	}
-	// Positive control for the fragment half of the assertion above. Without it the
-	// fragment check passes vacuously if the marker-before-delimiter passwords are
-	// ever dropped from the builder, which is exactly the blindspot issue #65 item 8
-	// records: every original grid password put the marker last, so an output that
-	// echoed the span BEFORE the marker satisfied a marker-only assertion.
-	if fragmentRows < 1000 {
-		t.Fatalf("only %d grid hosts carry the fragment, the builder lost its marker-before-delimiter passwords", fragmentRows)
+}
+
+// countContaining returns how many of rows contain sub.
+func countContaining(rows []string, sub string) int {
+	n := 0
+	for _, r := range rows {
+		if strings.Contains(r, sub) {
+			n++
+		}
 	}
+	return n
 }
 
 // namesAnIntendedHost reports whether out is exactly a scheme plus one of the
@@ -1228,6 +1251,40 @@ var credentialGridHosts = []string{
 	"[2001:db8::1]:8443", "[::1]",
 }
 
+// credentialGridPasswords are the passwords credentialHostGridSeparated combines
+// with every username, scheme, host and tail.
+// A password BEGINNING with "://" is deliberately absent: behind a scheme-shaped
+// username that is byte-for-byte a scheme://authority URL whose userinfo holds a
+// username and no password, which safeHost never masks. safeHost documents it.
+// Every other "//" placement is covered, including mid-password, which is the
+// realistic base64 case.
+var credentialGridPasswords = []string{
+	passwordMarker, "1234/" + passwordMarker, "1234?" + passwordMarker,
+	"1234#" + passwordMarker, "/" + passwordMarker, "?" + passwordMarker,
+	"#" + passwordMarker, "aB9/" + passwordMarker, passwordMarker + "/tail",
+	"1234/sec:" + passwordMarker, "pw/" + passwordMarker, "p@" + passwordMarker,
+	"pw//" + passwordMarker, "pw://" + passwordMarker, "aB9//" + passwordMarker,
+	// Marker AFTER an internal '@' and before a '/', '?' or '#'. url.Parse decodes
+	// the pre-'@' fragment as userinfo and reads the marker as the host, so
+	// url.Redacted masks only the fragment and the marker leaks; the marker-only
+	// assertion can finally see the family-1 class (issue #62).
+	"x@" + passwordMarker + "/p", "x@" + passwordMarker + "?q", "x@" + passwordMarker + "#f",
+	// Marker-before-delimiter passwords (issue #65 item 8). The fragment leads, so
+	// an output that echoes only the span ahead of the marker still trips the
+	// sweep. The last two put the fragment after the marker and after an internal
+	// raw '@', the geometry where the masker picks the earlier delimiter and leaves
+	// the rest of the password standing.
+	passwordFragment + "/" + passwordMarker, passwordFragment + "?" + passwordMarker,
+	passwordFragment + "#" + passwordMarker, passwordMarker + "/" + passwordFragment,
+	"p@" + passwordFragment + passwordMarker,
+	// Fragment before a RAW ':', marker after it. Combined with an encoded
+	// separator this is the only shape that exposes the last #75 family: Go splits
+	// on the raw colon, so url.Redacted masks the marker and echoes everything in
+	// front of it, and a marker-only assertion sees a correctly redacted string.
+	// Without this row the 238464-row sweep passes while the password leaks.
+	passwordFragment + ":" + passwordMarker,
+}
+
 // credentialHostGrid builds credential-shaped host URLs by combining a scheme, a
 // username, a password holding passwordMarker, a host and a trailing path, query or
 // fragment. It covers the placements url.Parse mis-reads: an unencoded '/', '?' or
@@ -1263,43 +1320,12 @@ func credentialHostGridSeparated(sep, join string) []string {
 		"admin", "us/er", "us?er", "us#er", "us.er", "[user", "us[er",
 		"user@corp.com", "a@b",
 	}
-	// A password BEGINNING with "://" is deliberately absent: behind a scheme-shaped
-	// username that is byte-for-byte a scheme://authority URL whose userinfo holds a
-	// username and no password, which safeHost never masks. safeHost documents it.
-	// Every other "//" placement is covered, including mid-password, which is the
-	// realistic base64 case.
-	passwords := []string{
-		passwordMarker, "1234/" + passwordMarker, "1234?" + passwordMarker,
-		"1234#" + passwordMarker, "/" + passwordMarker, "?" + passwordMarker,
-		"#" + passwordMarker, "aB9/" + passwordMarker, passwordMarker + "/tail",
-		"1234/sec:" + passwordMarker, "pw/" + passwordMarker, "p@" + passwordMarker,
-		"pw//" + passwordMarker, "pw://" + passwordMarker, "aB9//" + passwordMarker,
-		// Marker AFTER an internal '@' and before a '/', '?' or '#'. url.Parse decodes
-		// the pre-'@' fragment as userinfo and reads the marker as the host, so
-		// url.Redacted masks only the fragment and the marker leaks; the marker-only
-		// assertion can finally see the family-1 class (issue #62).
-		"x@" + passwordMarker + "/p", "x@" + passwordMarker + "?q", "x@" + passwordMarker + "#f",
-		// Marker-before-delimiter passwords (issue #65 item 8). The fragment leads, so
-		// an output that echoes only the span ahead of the marker still trips the
-		// sweep. The last two put the fragment after the marker and after an internal
-		// raw '@', the geometry where the masker picks the earlier delimiter and leaves
-		// the rest of the password standing.
-		passwordFragment + "/" + passwordMarker, passwordFragment + "?" + passwordMarker,
-		passwordFragment + "#" + passwordMarker, passwordMarker + "/" + passwordFragment,
-		"p@" + passwordFragment + passwordMarker,
-		// Fragment before a RAW ':', marker after it. Combined with an encoded
-		// separator this is the only shape that exposes the last #75 family: Go splits
-		// on the raw colon, so url.Redacted masks the marker and echoes everything in
-		// front of it, and a marker-only assertion sees a correctly redacted string.
-		// Without this row the 238464-row sweep passes while the password leaks.
-		passwordFragment + ":" + passwordMarker,
-	}
 	hosts := credentialGridHosts
 	tails := []string{"", "/mon", "?q=1", "#f", "/a@b", "/d:" + passwordMarker + "@f"}
 
-	userinfos := make([]string, 0, len(usernames)*len(passwords))
+	userinfos := make([]string, 0, len(usernames)*len(credentialGridPasswords))
 	for _, username := range usernames {
-		for _, password := range passwords {
+		for _, password := range credentialGridPasswords {
 			userinfos = append(userinfos, username+sep+password)
 		}
 	}
