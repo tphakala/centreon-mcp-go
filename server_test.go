@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	centreon "github.com/tphakala/centreon-go-client/v2"
 
 	"github.com/tphakala/centreon-mcp-go/v2/internal/redact"
 )
@@ -2599,12 +2600,10 @@ func TestMCPHandler_Rejects2026ProtocolOnStatefulHandler(t *testing.T) {
 	}
 }
 
-// TestServerSource_EnvModeSharesOneServer pins the env-mode half of #94: the
-// source returns one server, built when the source is made, for every
-// session-creating request; two sessions then live on that one server and are
-// both served, and deleting one leaves the other working.
-func TestServerSource_EnvModeSharesOneServer(t *testing.T) {
-	logger := slog.New(slog.DiscardHandler)
+// newProbeOnlyClient returns a Centreon client for a fake that answers only the
+// credential probe.
+func newProbeOnlyClient(t *testing.T) *centreon.Client {
+	t.Helper()
 	fakeMux := http.NewServeMux()
 	fakeMux.HandleFunc(credentialProbeRoute, func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(t, w, map[string]any{})
@@ -2615,6 +2614,33 @@ func TestServerSource_EnvModeSharesOneServer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new client: %v", err)
 	}
+	return client
+}
+
+// toolsListCount sends tools/list on a session and returns the number of tools
+// in the JSON-RPC result, failing on a non-200 status or a missing result.
+func toolsListCount(t *testing.T, url, sid string) int {
+	t.Helper()
+	r := rawMCP(t, http.MethodPost, url, sid, testToolsListBody, nil)
+	if r.status != http.StatusOK {
+		t.Fatalf("tools/list on %s: status %d, body %q", sid, r.status, r.body)
+	}
+	result, ok := rpcPayload(t, r.body)["result"].(map[string]any)
+	if !ok {
+		t.Fatalf("tools/list on %s: no result in %q", sid, r.body)
+	}
+	tools, _ := result["tools"].([]any)
+	return len(tools)
+}
+
+// TestServerSource_EnvModeSharesOneServer pins the env-mode half of #94: the
+// source returns one server, built when the source is made, for every
+// session-creating request; two sessions then live on that one server and are
+// both served the full tool set, and deleting one removes it from the shared
+// server while the other keeps working.
+func TestServerSource_EnvModeSharesOneServer(t *testing.T) {
+	logger := slog.New(slog.DiscardHandler)
+	client := newProbeOnlyClient(t)
 	cfg := &Config{Transport: transportHTTP, AuthMode: authModeEnv}
 	src := serverSource(cfg, client, "http://centreon.test", nil, logger, nil)
 
@@ -2622,6 +2648,12 @@ func TestServerSource_EnvModeSharesOneServer(t *testing.T) {
 	shared := src(req)
 	if shared == nil || src(req) != shared {
 		t.Fatal("env-mode source must return the same non-nil server on every call")
+	}
+	// A separately built server gives the expected tool count without adding a
+	// session to the shared one.
+	want := inMemoryToolCount(t, buildServer(client, logger, "http://centreon.test", false))
+	if want == 0 {
+		t.Fatal("reference server lists no tools")
 	}
 
 	srv := httptest.NewServer(newMCPHandler(src, logger, defaultSessionTimeout))
@@ -2632,27 +2664,113 @@ func TestServerSource_EnvModeSharesOneServer(t *testing.T) {
 		t.Fatalf("sessions on the shared server = %d, want 2", n)
 	}
 	for _, sid := range []string{a, b} {
-		if r := rawMCP(t, http.MethodPost, srv.URL, sid, testToolsListBody, nil); r.status != http.StatusOK {
-			t.Fatalf("tools/list on %s: status %d, body %q", sid, r.status, r.body)
+		if got := toolsListCount(t, srv.URL, sid); got != want {
+			t.Fatalf("tools/list on %s returned %d tools, want %d", sid, got, want)
 		}
 	}
 	if r := rawMCP(t, http.MethodDelete, srv.URL, a, "", nil); r.status != http.StatusNoContent && r.status != http.StatusOK {
 		t.Fatalf("DELETE: status %d, body %q", r.status, r.body)
 	}
-	if r := rawMCP(t, http.MethodPost, srv.URL, b, testToolsListBody, nil); r.status != http.StatusOK {
-		t.Fatalf("tools/list on the remaining session after deleting the other: status %d, body %q", r.status, r.body)
+	waitSessionNotFound(t, srv.URL, a)
+	deadline := time.Now().Add(5 * time.Second)
+	for countSessions(shared) != 1 {
+		if time.Now().After(deadline) {
+			t.Fatalf("sessions on the shared server after deleting one = %d, want 1", countSessions(shared))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if got := toolsListCount(t, srv.URL, b); got != want {
+		t.Fatalf("tools/list on the remaining session returned %d tools, want %d", got, want)
+	}
+}
+
+// TestServerSource_EnvModeHonoursReadOnly pins that the env-mode source builds
+// its shared server with the configured read-only setting: a mutating tool is
+// refused with the read-only error when MCP_READ_ONLY is set and is not refused
+// that way when it is not.
+func TestServerSource_EnvModeHonoursReadOnly(t *testing.T) {
+	for _, readOnly := range []bool{true, false} {
+		t.Run(fmt.Sprintf("readOnly=%v", readOnly), func(t *testing.T) {
+			cfg := &Config{Transport: transportHTTP, AuthMode: authModeEnv, ReadOnly: readOnly}
+			src := serverSource(cfg, newProbeOnlyClient(t), "http://centreon.test", nil, slog.New(slog.DiscardHandler), nil)
+			shared := src(httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/mcp", http.NoBody))
+
+			clientTransport, serverTransport := mcp.NewInMemoryTransports()
+			ss, err := shared.Connect(t.Context(), serverTransport, nil)
+			if err != nil {
+				t.Fatalf("server connect: %v", err)
+			}
+			t.Cleanup(func() { _ = ss.Close() })
+			cs, err := mcp.NewClient(&mcp.Implementation{Name: "read-only-test", Version: "0"}, nil).Connect(t.Context(), clientTransport, nil)
+			if err != nil {
+				t.Fatalf("client connect: %v", err)
+			}
+			t.Cleanup(func() { _ = cs.Close() })
+
+			res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "centreon_host_delete", Arguments: map[string]any{"id": 1}})
+			if err != nil {
+				t.Fatalf("call tool: %v", err)
+			}
+			refused := strings.Contains(callToolText(t, res), "read-only mode")
+			if refused != readOnly {
+				t.Fatalf("readOnly=%v: refused with the read-only error = %v, text %q", readOnly, refused, callToolText(t, res))
+			}
+		})
 	}
 }
 
 // TestServerSource_GatewayModeBuildsPerRequest pins that gateway mode still goes
 // through gatewayServer for each session-creating request: a request with no
-// X-Centreon-Host gets no server.
+// X-Centreon-Host gets no server, two requests with different credentials each
+// log in and get their own server, and a repeat of the first credentials gets a
+// third server.
 func TestServerSource_GatewayModeBuildsPerRequest(t *testing.T) {
-	cfg := &Config{Transport: transportHTTP, AuthMode: authModeGateway}
+	var logins atomic.Int32
+	fakeMux := http.NewServeMux()
+	fakeMux.HandleFunc("POST /centreon/api/latest/login", func(w http.ResponseWriter, _ *http.Request) {
+		n := logins.Add(1)
+		writeJSON(t, w, map[string]any{"security": map[string]any{"token": fmt.Sprintf("tok-%d", n)}})
+	})
+	fakeMux.HandleFunc(credentialProbeRoute, func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(t, w, map[string]any{})
+	})
+	fake := httptest.NewServer(fakeMux)
+	t.Cleanup(fake.Close)
+
+	cfg := &Config{Transport: transportHTTP, AuthMode: authModeGateway, AllowHTTP: true}
 	src := serverSource(cfg, nil, "", NewTokenCache(tokenCacheTTL), slog.New(slog.DiscardHandler), nil)
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/mcp", http.NoBody)
-	if s := src(req); s != nil {
+
+	noHost := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/mcp", http.NoBody)
+	if s := src(noHost); s != nil {
 		t.Fatal("gateway-mode source returned a server for a request without X-Centreon-Host")
+	}
+
+	request := func(user, pass string) *http.Request {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/mcp", http.NoBody)
+		r.Header.Set("X-Centreon-Host", fake.URL)
+		r.Header.Set("X-Centreon-Username", user)
+		r.Header.Set("X-Centreon-Password", pass)
+		return r
+	}
+	first := src(request("alice", "pw-a"))
+	second := src(request("bob", "pw-b"))
+	if first == nil || second == nil {
+		t.Fatalf("gateway-mode source returned nil for a valid request: first=%v second=%v", first != nil, second != nil)
+	}
+	if first == second {
+		t.Fatal("two gateway requests with different credentials got the same server")
+	}
+	if got := logins.Load(); got != 2 {
+		t.Fatalf("logins = %d, want 2 (one per credential pair)", got)
+	}
+	// A repeat of the first credentials reuses the cached Centreon session (no
+	// new login) but still gets its own server: nothing is cached per credential.
+	third := src(request("alice", "pw-a"))
+	if third == nil || third == first || third == second {
+		t.Fatal("a repeat gateway request with the same credentials must get its own non-nil server")
+	}
+	if got := logins.Load(); got != 2 {
+		t.Fatalf("logins after a repeat request = %d, want 2 (the token cache serves the repeat)", got)
 	}
 }
 
