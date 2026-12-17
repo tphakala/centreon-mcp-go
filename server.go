@@ -53,6 +53,14 @@ const (
 	// retained host, so the two host-length limits share one source and cannot
 	// drift apart.
 	maxHostHeaderBytes = maxCachedHostLen
+	// maxCredentialHeaderBytes caps each gateway credential header (X-Centreon-Token,
+	// X-Centreon-Username, X-Centreon-Password). The values are hashed into the cache
+	// key and sent to Centreon, and without a cap a caller could make each one as
+	// large as maxHeaderBytes (issue #95). Centreon issues 64-character API and login
+	// tokens (centreon/centreon dev-25.10.x, Encryption::generateRandomString) and its
+	// widest token column is varchar(4096) (createTables.sql, security_token), so 4096
+	// leaves headroom for any valid token behind a proxy or provider.
+	maxCredentialHeaderBytes = 4096
 	// maxHeaderBytes caps the total request-header size the HTTP server will parse,
 	// replacing net/http's 1 MiB default (http.DefaultMaxHeaderBytes) with a value
 	// 16x smaller. The MCP streamable-HTTP transport needs only a handful of small
@@ -348,7 +356,7 @@ func runHTTP(ctx context.Context, cfg *Config, logger *slog.Logger, httpClient *
 	// used instead (see gatewayServer), so this stays empty.
 	var envDisplayHost string
 
-	if cfg.AuthMode == authModeEnv {
+	if !gatewayMode(cfg) {
 		client, err := authenticatedBootClient(ctx, cfg, logger, httpClient)
 		if err != nil {
 			return err
@@ -365,7 +373,7 @@ func runHTTP(ctx context.Context, cfg *Config, logger *slog.Logger, httpClient *
 	}
 
 	getServer := func(r *http.Request) *mcp.Server {
-		if cfg.AuthMode == authModeEnv {
+		if !gatewayMode(cfg) {
 			return buildServer(sharedClient, logger, envDisplayHost, cfg.ReadOnly)
 		}
 		return gatewayServer(r, cfg, tokenCache, logger, httpClient)
@@ -511,13 +519,7 @@ func gatewayServer(r *http.Request, cfg *Config, tokenCache *TokenCache, logger 
 		return nil
 	}
 
-	// Bound the attacker-controlled host BEFORE it reaches safeHost, hostAllowed or
-	// any other work: safeHost's redaction cost scales with input length, and this
-	// runs on an unauthenticated request, so an unbounded header is a DoS lever
-	// (issue #76). Only the length is logged, never the (potentially huge) host
-	// content, which is the cost being defended against.
-	if len(host) > maxHostHeaderBytes {
-		logger.Error("gateway: X-Centreon-Host header too long", "len", len(host), "max", maxHostHeaderBytes)
+	if !gatewayHeadersWithinBounds(host, username, password, token, logger) {
 		return nil
 	}
 
@@ -581,15 +583,42 @@ func gatewayServer(r *http.Request, cfg *Config, tokenCache *TokenCache, logger 
 	return buildServer(client, logger, displayHost(host), cfg.ReadOnly)
 }
 
+// gatewayHeadersWithinBounds reports whether the gateway headers that reach
+// hashing, redaction or Centreon are within their length caps, logging the first
+// violation. It runs BEFORE any of that work. The host is bounded before it reaches
+// safeHost, hostAllowed or any other work: safeHost's redaction cost scales with
+// input length, and this runs on an unauthenticated request, so an unbounded header
+// is a DoS lever (issue #76). The credential headers are bounded for the same
+// reason, before they are hashed into the cache key or sent to Centreon (issue #95).
+// Only the header name and the length are logged, never the (potentially huge)
+// value, which is the cost being defended against.
+func gatewayHeadersWithinBounds(host, username, password, token string, logger *slog.Logger) bool {
+	if len(host) > maxHostHeaderBytes {
+		logger.Error("gateway: X-Centreon-Host header too long", "len", len(host), "max", maxHostHeaderBytes)
+		return false
+	}
+	for _, h := range []struct{ name, value string }{
+		{"X-Centreon-Token", token},
+		{"X-Centreon-Username", username},
+		{"X-Centreon-Password", password},
+	} {
+		if len(h.value) > maxCredentialHeaderBytes {
+			logger.Error("gateway: "+h.name+" header too long", "len", len(h.value), "max", maxCredentialHeaderBytes)
+			return false
+		}
+	}
+	return true
+}
+
 // validateGatewayToken authenticates a caller-supplied gateway token against
 // Centreon before the per-request tool registry is built (issue #79), returning
 // false if it fails. A successful validation is remembered in tokenCache so a repeat
 // caller does not pay an upstream round-trip per request; the entry uses an EMPTY
 // stored token as a "validated" sentinel. The empty value is deliberate: it is the
-// token PARAMETER that carries the cache key, and at shutdown logoutCachedToken
-// no-ops on an empty stored token (Drain still returns the entry; only the logout
-// is skipped), so this caller-owned API token is never logged out from under its
-// owner. Do not "simplify" by storing the token itself: that would make shutdown
+// token PARAMETER that carries the cache key, and at shutdown drainAndLogout drops
+// entries with an empty stored token before any logout (logoutCachedToken also
+// refuses an empty token), so this caller-owned API token is never logged out from
+// under its owner. Do not "simplify" by storing the token itself: that would make shutdown
 // try to log out a token we do not own.
 func validateGatewayToken(ctx context.Context, tokenCache *TokenCache, client *centreon.Client, host, token string, logger *slog.Logger) bool {
 	if _, ok := tokenCache.Get(host, "", token); ok {
@@ -623,8 +652,11 @@ func hostAllowed(host string, allowed []string) bool {
 // tokens and logging them out cannot break a live request. Logouts run
 // concurrently, bounded by gatewayLogoutConcurrency and by ctx; once ctx is done
 // the loop stops spawning further attempts that would only fail immediately.
+// Entries with an empty stored token are validated caller tokens (see
+// validateGatewayToken): they are dropped without a logout and are not counted in
+// the final log line, which is not written when no session was cached.
 func drainAndLogout(ctx context.Context, tc *TokenCache, logger *slog.Logger, httpClient *http.Client) {
-	tokens := tc.Drain()
+	tokens := slices.DeleteFunc(tc.Drain(), func(ct CachedToken) bool { return ct.Token == "" })
 	if len(tokens) == 0 {
 		return
 	}

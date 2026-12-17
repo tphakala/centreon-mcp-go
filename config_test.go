@@ -593,6 +593,17 @@ func TestValidateHostScheme(t *testing.T) {
 		{"hostless http rejected on the hostname, not the scheme", "http://", false, "must include a hostname", ""},
 		{"hostless http rejected as hostless even with the opt-in", "http://:8080", true, "must include a hostname", ""},
 		{"hostless http keeps the password out of the message", "http://admin:sekrit58@", false, "must include a hostname", "sekrit58"},
+		// url.Parse accepts any digit string as a port, so the range is checked here.
+		// The inclusive bounds are pinned from both sides; the last row is a port
+		// that overflows strconv.Atoi, and the final one parses as host "admin" with
+		// port 99999, which the message must not echo (a numeric password can parse
+		// as a port, issue #55).
+		{"port 0 rejected", "https://centreon.example.com:0", false, "port outside 1-65535", ""},
+		{"port 1 accepted", "https://centreon.example.com:1", false, "", ""},
+		{"port 65535 accepted", "https://centreon.example.com:65535", false, "", ""},
+		{"port 65536 rejected", "https://centreon.example.com:65536", false, "port outside 1-65535", ""},
+		{"overflowing port rejected", "https://centreon.example.com:99999999999999999999", false, "port outside 1-65535", ""},
+		{"numeric password parsed as a port is rejected without echoing it", "https://admin:99999/sekret@centreon.example.com", false, "port outside 1-65535", "99999"},
 	}
 
 	for _, tt := range tests {

@@ -14,6 +14,13 @@ import (
 // defaultHTTPPort is the listen port used when MCP_HTTP_PORT is unset.
 const defaultHTTPPort = 8080
 
+// minPort and maxPort bound a valid TCP port. loadHTTPPort and validateHostScheme
+// share them.
+const (
+	minPort = 1
+	maxPort = 65535
+)
+
 // defaultSessionTimeout is the idle timeout for HTTP transport MCP sessions used
 // when MCP_SESSION_TIMEOUT is unset.
 const defaultSessionTimeout = 30 * time.Minute
@@ -167,8 +174,8 @@ func loadHTTPPort() (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("invalid MCP_HTTP_PORT value %q: %w", portStr, err)
 	}
-	if port < 1 || port > 65535 {
-		return 0, fmt.Errorf("MCP_HTTP_PORT must be between 1 and 65535, got %d", port)
+	if port < minPort || port > maxPort {
+		return 0, fmt.Errorf("MCP_HTTP_PORT must be between %d and %d, got %d", minPort, maxPort, port)
 	}
 	return port, nil
 }
@@ -304,11 +311,11 @@ func gatewayMode(cfg *Config) bool {
 // scheme, or an unparseable URL, is rejected outright (fail closed). url.Parse
 // normalises the scheme to lowercase, so the cases below are matched in lowercase.
 //
-// It also rejects an http(s) URL that parses but names no hostname (issue #58). A
-// raw '@' after the authority is NOT rejected:
-// that shape is indistinguishable from a mis-encoded credential, so redaction in
-// the log and the fail-closed placeholder in displayHost are the controls there,
-// not validation (issue #55).
+// It also rejects an http(s) URL that parses but names no hostname (issue #58),
+// and one whose port is outside 1-65535. A raw '@' after the authority is NOT
+// rejected: that shape is indistinguishable from a mis-encoded credential, so
+// redaction in the log and the fail-closed placeholder in displayHost are the
+// controls there, not validation (issue #55).
 // urlParseReason maps a url.Parse failure to a fixed description of what was wrong.
 // It never copies a string out of the error, because Go's parse reasons quote the
 // offending span of the input, which for a host URL is the credential. The returned
@@ -360,6 +367,13 @@ func validateHostScheme(host string, allowHTTP bool) error {
 		// no host is a typo, and https cannot verify a certificate without a name.
 		if u.Hostname() == "" {
 			return fmt.Errorf("host %q must include a hostname (https://host.example[:port])", safeHost(host))
+		}
+		// url.Parse accepts any digit string as a port. The port is deliberately
+		// not formatted: a numeric password can parse as one (issue #55).
+		if p := u.Port(); p != "" {
+			if n, err := strconv.Atoi(p); err != nil || n < minPort || n > maxPort {
+				return fmt.Errorf("host %q has a port outside %d-%d", safeHost(host), minPort, maxPort)
+			}
 		}
 		if u.Scheme == schemeHTTP && !allowHTTP {
 			return fmt.Errorf("host %q uses http, which sends credentials in cleartext (CWE-319): use https or set CENTREON_ALLOW_HTTP=true", safeHost(host))
