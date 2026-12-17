@@ -2598,3 +2598,68 @@ func TestMCPHandler_Rejects2026ProtocolOnStatefulHandler(t *testing.T) {
 		t.Errorf("data.requested = %q, want %q", env.Error.Data.Requested, requested)
 	}
 }
+
+// TestServerSource_EnvModeSharesOneServer pins the env-mode half of #94: the
+// source returns one server, built when the source is made, for every
+// session-creating request; two sessions then live on that one server and are
+// both served, and deleting one leaves the other working.
+func TestServerSource_EnvModeSharesOneServer(t *testing.T) {
+	logger := slog.New(slog.DiscardHandler)
+	fakeMux := http.NewServeMux()
+	fakeMux.HandleFunc(credentialProbeRoute, func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(t, w, map[string]any{})
+	})
+	fake := httptest.NewServer(fakeMux)
+	t.Cleanup(fake.Close)
+	client, err := newCentreonClient(fake.URL, &Config{Token: "t"}, nil, nil)
+	if err != nil {
+		t.Fatalf("new client: %v", err)
+	}
+	cfg := &Config{Transport: transportHTTP, AuthMode: authModeEnv}
+	src := serverSource(cfg, client, "http://centreon.test", nil, logger, nil)
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/mcp", http.NoBody)
+	shared := src(req)
+	if shared == nil || src(req) != shared {
+		t.Fatal("env-mode source must return the same non-nil server on every call")
+	}
+
+	srv := httptest.NewServer(newMCPHandler(src, logger, defaultSessionTimeout))
+	t.Cleanup(srv.Close)
+	a := initSession(t, srv.URL)
+	b := initSession(t, srv.URL)
+	if n := countSessions(shared); n != 2 {
+		t.Fatalf("sessions on the shared server = %d, want 2", n)
+	}
+	for _, sid := range []string{a, b} {
+		if r := rawMCP(t, http.MethodPost, srv.URL, sid, testToolsListBody, nil); r.status != http.StatusOK {
+			t.Fatalf("tools/list on %s: status %d, body %q", sid, r.status, r.body)
+		}
+	}
+	if r := rawMCP(t, http.MethodDelete, srv.URL, a, "", nil); r.status != http.StatusNoContent && r.status != http.StatusOK {
+		t.Fatalf("DELETE: status %d, body %q", r.status, r.body)
+	}
+	if r := rawMCP(t, http.MethodPost, srv.URL, b, testToolsListBody, nil); r.status != http.StatusOK {
+		t.Fatalf("tools/list on the remaining session after deleting the other: status %d, body %q", r.status, r.body)
+	}
+}
+
+// TestServerSource_GatewayModeBuildsPerRequest pins that gateway mode still goes
+// through gatewayServer for each session-creating request: a request with no
+// X-Centreon-Host gets no server.
+func TestServerSource_GatewayModeBuildsPerRequest(t *testing.T) {
+	cfg := &Config{Transport: transportHTTP, AuthMode: authModeGateway}
+	src := serverSource(cfg, nil, "", NewTokenCache(tokenCacheTTL), slog.New(slog.DiscardHandler), nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/mcp", http.NoBody)
+	if s := src(req); s != nil {
+		t.Fatal("gateway-mode source returned a server for a request without X-Centreon-Host")
+	}
+}
+
+func countSessions(s *mcp.Server) int {
+	n := 0
+	for range s.Sessions() {
+		n++
+	}
+	return n
+}
