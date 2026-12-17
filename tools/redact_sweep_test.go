@@ -289,7 +289,7 @@ func schemaNode(t *testing.T, path string, raw json.RawMessage) map[string]json.
 	}
 	for k := range node {
 		if !slices.Contains(sweepSchemaKeywords, k) {
-			t.Fatalf("%s: schema keyword %q is not handled by the sweep generator; extend it or add an override", path, k)
+			t.Fatalf("%s: schema keyword %q is not handled by the sweep generator; add it to sweepSchemaKeywords and teach the generator", path, k)
 		}
 	}
 	return node
