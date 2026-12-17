@@ -15,7 +15,7 @@ import (
 func RegisterConnectionTools(s *Registrar, client *centreon.Client, logger *slog.Logger, host string) {
 	addTool(s, &mcp.Tool{
 		Name:        "centreon_connection_test",
-		Description: "Verify that the configured Centreon API credentials authenticate and the API is reachable with a lightweight read of the current user's allowed actions, which any authenticated API user may call. On success the result names the connected Centreon host, with any embedded credentials redacted, or reports the literal (redacted host) when the configured URL is shaped so that the host cannot be identified without risking exposure of a credential. Takes no arguments; call this first to confirm connectivity before using other tools. Read-only.",
+		Description: "Verify that the configured Centreon API credentials authenticate and the API is reachable with a lightweight read of the current user's allowed actions, which any authenticated API user may call. On success the result names the connected Centreon host, with any embedded credentials redacted, or reports the literal (redacted host) when the configured URL is shaped so that the host cannot be identified without risking exposure of a credential, or when its IPv6 zone uses characters other than letters, digits, hyphen, period, underscore and tilde. Takes no arguments; call this first to confirm connectivity before using other tools. Read-only.",
 		Annotations: readOnlyTool("Test connection"),
 	}, connectionTestHandler(client, logger, host))
 }

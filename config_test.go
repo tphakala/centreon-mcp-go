@@ -607,11 +607,12 @@ func TestValidateHostScheme(t *testing.T) {
 		{"port 65536 rejected", "https://centreon.example.com:65536", false, "port outside 1-65535", ""},
 		{"overflowing port rejected", "https://centreon.example.com:99999999999999999999", false, "port outside 1-65535", ""},
 		{"numeric password parsed as a port is rejected without echoing it", "https://admin:99999/sekret@centreon.example.com", false, "port outside 1-65535", "99999"},
-		// These pin the reachability argument in maskAuthorityPassword's doc and in the
-		// #68/#75 rationale: a digit-encoded delimiter never passes validation, while an
-		// encoded userinfo colon with a raw '@' does and so reaches every log line. They
-		// depend partly on url.Parse, on purpose: a Go change there would falsify the
-		// rationale too.
+		// These pin what validateHostScheme does with three shapes the redaction code
+		// handles: a single-layer digit-encoded delimiter in the host part is rejected
+		// (url.Parse refuses a %3x or %4x escape there), and an encoded userinfo colon
+		// is accepted with a raw '@' and rejected with an encoded one. Other #68
+		// spellings, in the path or userinfo or with extra %25 layers, are accepted, so
+		// safeHost still has to mask them. The rows depend on url.Parse on purpose.
 		{"digit-encoded delimiter rejected", "https://admin:sekret%25%34%30centreon.example.com", false, "invalid port after host", "sekret"},
 		{"encoded userinfo colon with a raw delimiter accepted", "https://admin%3Asekret@centreon.example.com", false, "", ""},
 		{"encoded userinfo colon with an encoded delimiter rejected", "https://admin%3Asekret%40centreon.example.com", false, "invalid percent-escape", "sekret"},
@@ -715,6 +716,8 @@ func TestSafeHost(t *testing.T) {
 		{"masks a password span after a bracketed IPv6 authority", "https://[::1]/admin:secret@evil.example.com", "https://[::1]/admin:xxxxx@evil.example.com"},
 		{"keeps a bracketed IPv6 host and port while masking the tail", "https://[2001:db8::1]:8443?owner:secret@evil.example.com", "https://[2001:db8::1]:xxxxx@evil.example.com"},
 		{"keeps an IPv6 zone ID while masking the tail", "https://[fe80::1%25eth0]:8443/mon?u=a:secret@c", "https://[fe80::1%25eth0]:xxxxx@c"},
+		// safeHost has no zone rule: a zone displayHost refuses is still logged as is.
+		{"keeps an IPv6 zone that displayHost refuses", "https://[fe80::1%25Ethernet%202]:8443", "https://[fe80::1%25Ethernet%202]:8443"},
 		// A bracket-prefixed username is not an IPv6 literal, so its first ':' is
 		// still the delimiter.
 		{"masks a bracket-prefixed username that is not an IP", "https://[notanip:secret]x@centreon.example.com", "https://[notanip:xxxxx@centreon.example.com"},
@@ -772,9 +775,7 @@ func TestSafeHost(t *testing.T) {
 		// flat %(25)*40 scan cannot see that shape. Locating it exactly would mean
 		// mapping an offset back through every decode round, so safeHost fails closed
 		// and masks from the first userinfo colon instead, losing the host. That is the
-		// issue #61 trade already made by the "behind a port" row above, and no
-		// operator writes this form: validateHostScheme rejects it outright, so it is
-		// only reachable through the caller-supplied X-Centreon-Host header.
+		// issue #61 trade already made by the "behind a port" row above.
 		{"fails closed on a delimiter whose hex digits are encoded", "https://admin:secret%25%34%30centreon.example.com", "https://admin:xxxxx"},
 		{"fails closed on a raw @ password ahead of a digit-encoded delimiter", "https://admin:p@ssword%25%34%30centreon.example.com", "https://admin:xxxxx"},
 		{"fails closed on a partially digit-encoded delimiter", "https://admin:secret%254%30centreon.example.com", "https://admin:xxxxx"},
