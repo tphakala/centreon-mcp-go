@@ -48,7 +48,7 @@ func TestUndocumentedTools(t *testing.T) {
 		want  []string
 	}{
 		{"glob covers its family", "centreon_host_* for hosts", []string{"centreon_host_template_get", "centreon_host_list"}, nil},
-		{"exact name does not cover a sibling", "centreon_command_list for commands", []string{"centreon_command_list", "centreon_command_create"}, []string{"centreon_command_create"}},
+		{"exact name does not cover a longer sibling", "centreon_poller_apply for pollers", []string{"centreon_poller_apply", "centreon_poller_apply_all"}, []string{"centreon_poller_apply_all"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
