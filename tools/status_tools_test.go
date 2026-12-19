@@ -121,12 +121,8 @@ func TestPlatformStatusHandlerFn_NilServersSerializeAsArray(t *testing.T) {
 	if res.IsError {
 		t.Fatalf("expected success, got error result: %s", textOf(t, res))
 	}
-	text := textOf(t, res)
-	if strings.Contains(text, `"result": null`) {
-		t.Errorf("embedded nil server list must not serialize as null, got: %q", text)
-	}
-	if !strings.Contains(text, `"result": []`) {
-		t.Errorf("embedded nil server list must serialize as an empty array, got: %q", text)
+	if got := fencedField(t, res, "servers", "result"); got != "[]" {
+		t.Errorf("embedded nil server list must serialize as an empty array, got: %s", got)
 	}
 }
 

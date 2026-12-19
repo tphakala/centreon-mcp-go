@@ -9,6 +9,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	centreon "github.com/tphakala/centreon-go-client/v2"
 	"github.com/tphakala/centreon-mcp-go/v2/internal/redact"
+	"github.com/tphakala/ruori/policy"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -28,8 +29,8 @@ type PlatformStatus struct {
 // RegisterStatusTools registers all platform status tools. host is the
 // credential-redacted Centreon host reported in the response; the caller
 // supplies it already redacted (see RegisterAll).
-func RegisterStatusTools(s *Registrar, client *centreon.Client, logger *slog.Logger, host string) {
-	addTool(s, &mcp.Tool{
+func RegisterStatusTools(s *policy.Registrar, client *centreon.Client, logger *slog.Logger, host string) {
+	addTool(s, policy.Read, &mcp.Tool{
 		Name:        "centreon_platform_status",
 		Description: "Return a combined live platform overview in one call: host status counts (up/down/unreachable), service status counts (ok/warning/critical/unknown), and the list of monitoring servers. The response also names the configured Centreon host (credentials redacted), or the literal (redacted host) when the configured URL is shaped so that the host cannot be identified without risking exposure of a credential, or when its IPv6 zone uses characters other than ASCII letters, digits, hyphen, period, underscore and tilde. Use this for an at-a-glance health snapshot; for the individual pieces use centreon_monitoring_host_status_counts, centreon_monitoring_service_status_counts, or centreon_server_list. Read-only.",
 		Annotations: readOnlyTool("Platform status"),

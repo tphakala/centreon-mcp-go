@@ -287,8 +287,8 @@ func TestServiceGetHandlerFn_IncludeInherited_EmptyIsArray(t *testing.T) {
 	if err != nil || res.IsError {
 		t.Fatalf("unexpected failure: err=%v res=%s", err, textOf(t, res))
 	}
-	if !strings.Contains(textOf(t, res), `"effective_macros": []`) {
-		t.Errorf("want an empty effective_macros array, got: %s", textOf(t, res))
+	if got := fencedField(t, res, "effective_macros"); got != "[]" {
+		t.Errorf("want an empty effective_macros array, got: %s", got)
 	}
 }
 

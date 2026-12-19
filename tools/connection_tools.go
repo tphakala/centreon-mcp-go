@@ -7,13 +7,14 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	centreon "github.com/tphakala/centreon-go-client/v2"
 	"github.com/tphakala/centreon-mcp-go/v2/internal/redact"
+	"github.com/tphakala/ruori/policy"
 )
 
 // RegisterConnectionTools registers all connection tools. host is the
 // credential-redacted Centreon host named in the success result; the caller
 // supplies it already redacted (see RegisterAll).
-func RegisterConnectionTools(s *Registrar, client *centreon.Client, logger *slog.Logger, host string) {
-	addTool(s, &mcp.Tool{
+func RegisterConnectionTools(s *policy.Registrar, client *centreon.Client, logger *slog.Logger, host string) {
+	addTool(s, policy.Read, &mcp.Tool{
 		Name:        "centreon_connection_test",
 		Description: "Verify that the configured Centreon API credentials authenticate and the API is reachable with a lightweight read of the current user's allowed actions, which any authenticated API user may call. On success the result names the connected Centreon host, with any embedded credentials redacted, or reports the literal (redacted host) when the configured URL is shaped so that the host cannot be identified without risking exposure of a credential, or when its IPv6 zone uses characters other than ASCII letters, digits, hyphen, period, underscore and tilde. Takes no arguments; call this first to confirm connectivity before using other tools. Read-only.",
 		Annotations: readOnlyTool("Test connection"),

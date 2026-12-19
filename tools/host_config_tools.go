@@ -7,155 +7,156 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	centreon "github.com/tphakala/centreon-go-client/v2"
 	"github.com/tphakala/centreon-mcp-go/v2/internal/redact"
+	"github.com/tphakala/ruori/policy"
 )
 
 // RegisterHostConfigTools registers all host configuration tools.
-func RegisterHostConfigTools(s *Registrar, client *centreon.Client, logger *slog.Logger) {
-	addTool(s, &mcp.Tool{
+func RegisterHostConfigTools(s *policy.Registrar, client *centreon.Client, logger *slog.Logger) {
+	addTool(s, policy.Read, &mcp.Tool{
 		Name:        "centreon_host_list",
 		Description: "Retrieve a paginated list of configured hosts (the machines and devices Centreon monitors) with their IDs, names, and addresses. Use this to discover host IDs or browse the inventory; for one host's full configuration by ID use centreon_host_get, and for live up/down state use centreon_monitoring_host_list. Supports page (default 1), limit (default 30, max 100), and name search, and returns stored configuration only. Read-only.",
 		Annotations: readOnlyTool("List hosts"),
 	}, hostListHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Read, &mcp.Tool{
 		Name:        "centreon_host_get",
 		Description: "Fetch the full stored configuration of a single host by its numeric ID, including address, templates, groups, categories, check settings, and the custom macros defined directly on the host. Use this when you already know the host ID; to search or page through hosts use centreon_host_list (which omits macros), and for current up/down monitoring state use centreon_monitoring_host_get. Requires id and returns configuration only, never live status. Custom macros come from the per-host detail endpoint added in Centreon 25.10; against an older Centreon the tool still returns the host but without the macros field. The macros field lists only the macros defined directly on the host. Set includeInherited to true to add effective_macros, the macros that apply to the host: each entry has name, value, is_password, description, inherited, and source (the host itself, or the template that owns the winning definition). Password values are always null because Centreon never returns them, an inherited macro hidden by a macro of the same name that comes first is omitted, and check command macros are not included. With includeInherited the call costs one extra request for the host plus one per template, and it fails instead of falling back when the detail route is missing; retry without it then. Read-only.",
 		Annotations: readOnlyTool("Get host"),
 	}, hostGetHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Write, &mcp.Tool{
 		Name:        "centreon_host_create",
 		Description: "Define a new host by attaching it to a monitoring server with a name and an IP address or FQDN, plus optional templates, groups, categories, and macros. Use this to add a machine to monitoring; to change an existing host use centreon_host_update, and to remove one use centreon_host_delete. Requires monitoringServerID, name, and address, and the new host stays configuration-only until pushed live with centreon_poller_apply. Writes to Centreon.",
 		Annotations: createTool("Create host"),
 	}, hostCreateHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Write, &mcp.Tool{
 		Name:        "centreon_host_update",
-		Description: "Modify selected fields of an existing host such as name, address, comment, check command, check intervals, or activation, leaving unspecified fields untouched, and add, change, or remove its custom macros with setMacros and removeMacros. templates replaces the host's templates with the given host template IDs in inheritance order (find them with centreon_host_template_list), and an empty list removes all of them. When the same call changes macros, Centreon compares them against the new templates. Some newer Centreon versions (the develop branch, not 25.10) also delete the host's services that use service templates only a removed template linked, including services created by hand, so review the host's services before removing a template. Use this to edit a host previously added with centreon_host_create; to create a host use centreon_host_create and to remove one use centreon_host_delete. Requires id, applies a partial update, and the change stays configuration-only until pushed live with centreon_poller_apply. Macro edits are merged into the macros defined directly on the host, so untouched macros and stored passwords are kept: setMacros matches names case-insensitively and needs a value only for a new macro or a new password, and removeMacros ignores a name that is not a direct macro (it may be inherited from a template). Centreon does not keep a direct macro whose value and password flag equal the inherited one, nor a non-password direct macro with an empty value that the check command defines, and removing a direct macro makes the inherited value, if any, effective. Macro edits first read the host and then write its full macro set, so a concurrent edit made between the read and the write can be overwritten, and they need the per-host detail route, which the other fields do not. Writes to Centreon.",
+		Description: "Modify selected fields of an existing host such as name, address, comment, check command, check intervals, or activation, leaving unspecified fields untouched, and add, change, or remove its custom macros with setMacros and removeMacros. templates replaces the host's templates with the given host template IDs in inheritance order (find them with centreon_host_template_list), and an empty list removes all of them. When the same call changes macros, Centreon compares them against the new templates. Some newer Centreon versions (the develop branch, not 25.10) also delete the host's services that use service templates only a removed template linked, including services created by hand, so review the host's services before removing a template. Use this to edit a host previously added with centreon_host_create; to create a host use centreon_host_create and to remove one use centreon_host_delete. Requires id, applies a partial update, and the change stays configuration-only until pushed live with centreon_poller_apply. Macro edits are merged into the macros defined directly on the host, so untouched macros and stored passwords are kept: setMacros matches names case-insensitively and needs a value only for a new macro or a new password, and removeMacros ignores a name that is not a direct macro (it may be inherited from a template). Centreon does not keep a direct macro whose value and password flag equal the inherited one, nor a non-password direct macro with an empty value that the check command defines, and removing a direct macro makes the inherited value, if any, effective. Macro edits first read the host and then write its full macro set, so a concurrent edit made between the read and the write can be overwritten, and they need the per-host detail route, which the other fields do not. Destructive: the values it replaces cannot be restored. Writes to Centreon.",
 		Annotations: updateTool("Update host"),
 	}, hostUpdateHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Delete, &mcp.Tool{
 		Name:        "centreon_host_delete",
 		Description: "Permanently remove a host from the configuration by its numeric ID. Use this to decommission a machine; to change it instead of removing it use centreon_host_update, and to inspect it first use centreon_host_get. Requires id, and the deletion stays configuration-only until pushed live with centreon_poller_apply. Writes to Centreon.",
 		Annotations: deleteTool("Delete host"),
 	}, hostDeleteHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Read, &mcp.Tool{
 		Name:        "centreon_host_group_list",
 		Description: "Retrieve a paginated list of host groups, the named collections that bundle related hosts together for dashboards and filtering. Use this to discover host group IDs; for one group's details by ID use centreon_host_group_get. Supports page (default 1), limit (default 30, max 100), and name search, and returns stored configuration only. Read-only.",
 		Annotations: readOnlyTool("List host groups"),
 	}, hostGroupListHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Read, &mcp.Tool{
 		Name:        "centreon_host_group_get",
 		Description: "Fetch the stored configuration of a single host group by its numeric ID, including its name and alias. Use this when you already know the group ID; to search or page through host groups use centreon_host_group_list. Requires id and returns configuration only. Read-only.",
 		Annotations: readOnlyTool("Get host group"),
 	}, hostGroupGetHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Write, &mcp.Tool{
 		Name:        "centreon_host_group_create",
 		Description: "Define a new host group, a named container for organizing hosts, with a name and optional alias. Use this to add a grouping; to rename an existing group use centreon_host_group_update, and to remove one use centreon_host_group_delete. Requires name, and the new group stays configuration-only until pushed live with centreon_poller_apply. Writes to Centreon.",
 		Annotations: createTool("Create host group"),
 	}, hostGroupCreateHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Write, &mcp.Tool{
 		Name:        "centreon_host_group_update",
-		Description: "Overwrite the name and alias of an existing host group identified by its numeric ID. Use this to rename or re-describe a group added with centreon_host_group_create; to create a group use centreon_host_group_create and to remove one use centreon_host_group_delete. Requires id and name, replaces both fields, and the change stays configuration-only until pushed live with centreon_poller_apply. Writes to Centreon.",
+		Description: "Overwrite the name and alias of an existing host group identified by its numeric ID. Use this to rename or re-describe a group added with centreon_host_group_create; to create a group use centreon_host_group_create and to remove one use centreon_host_group_delete. Requires id and name, replaces both fields, and the change stays configuration-only until pushed live with centreon_poller_apply. Destructive: the values it replaces cannot be restored. Writes to Centreon.",
 		Annotations: updateTool("Update host group"),
 	}, hostGroupUpdateHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Delete, &mcp.Tool{
 		Name:        "centreon_host_group_delete",
-		Description: "Remove a host group by its numeric ID, dissolving the grouping while leaving the member hosts in place. Use this to drop an unused collection; to rename it instead use centreon_host_group_update, and to inspect it first use centreon_host_group_get. Requires id, and the deletion stays configuration-only until pushed live with centreon_poller_apply. Writes to Centreon.",
+		Description: "Remove a host group by its numeric ID, dissolving the grouping while leaving the member hosts in place. Use this to drop an unused collection; to rename it instead use centreon_host_group_update, and to inspect it first use centreon_host_group_get. Requires id, and the deletion stays configuration-only until pushed live with centreon_poller_apply. Destructive: the deleted group cannot be restored. Writes to Centreon.",
 		Annotations: deleteTool("Delete host group"),
 	}, hostGroupDeleteHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Read, &mcp.Tool{
 		Name:        "centreon_host_category_list",
 		Description: "Retrieve a paginated list of host categories, the classification tags used to label and organize hosts independently of host groups. Use this to discover category IDs; for one category's details by ID use centreon_host_category_get. Supports page (default 1), limit (default 30, max 100), and name search, and returns stored configuration only. Read-only.",
 		Annotations: readOnlyTool("List host categories"),
 	}, hostCategoryListHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Read, &mcp.Tool{
 		Name:        "centreon_host_category_get",
 		Description: "Fetch the stored configuration of a single host category by its numeric ID, including its name and alias. Use this when you already know the category ID; to search or page through categories use centreon_host_category_list. Requires id and returns configuration only. Read-only.",
 		Annotations: readOnlyTool("Get host category"),
 	}, hostCategoryGetHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Write, &mcp.Tool{
 		Name:        "centreon_host_category_create",
 		Description: "Define a new host category, a label for classifying hosts, with a name and optional alias. Use this to add a classification; to rename an existing category use centreon_host_category_update, and to remove one use centreon_host_category_delete. Requires name, and the new category stays configuration-only until pushed live with centreon_poller_apply. Writes to Centreon.",
 		Annotations: createTool("Create host category"),
 	}, hostCategoryCreateHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Write, &mcp.Tool{
 		Name:        "centreon_host_category_update",
-		Description: "Overwrite the name and alias of an existing host category identified by its numeric ID. Use this to relabel a category added with centreon_host_category_create; to create a category use centreon_host_category_create and to remove one use centreon_host_category_delete. Requires id and name, replaces both fields, and the change stays configuration-only until pushed live with centreon_poller_apply. Writes to Centreon.",
+		Description: "Overwrite the name and alias of an existing host category identified by its numeric ID. Use this to relabel a category added with centreon_host_category_create; to create a category use centreon_host_category_create and to remove one use centreon_host_category_delete. Requires id and name, replaces both fields, and the change stays configuration-only until pushed live with centreon_poller_apply. Destructive: the values it replaces cannot be restored. Writes to Centreon.",
 		Annotations: updateTool("Update host category"),
 	}, hostCategoryUpdateHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Delete, &mcp.Tool{
 		Name:        "centreon_host_category_delete",
-		Description: "Remove a host category by its numeric ID, unassigning that label from any hosts that carried it. Use this to drop an unused classification; to rename it instead use centreon_host_category_update, and to inspect it first use centreon_host_category_get. Requires id, and the deletion stays configuration-only until pushed live with centreon_poller_apply. Writes to Centreon.",
+		Description: "Remove a host category by its numeric ID, unassigning that label from any hosts that carried it. Use this to drop an unused classification; to rename it instead use centreon_host_category_update, and to inspect it first use centreon_host_category_get. Requires id, and the deletion stays configuration-only until pushed live with centreon_poller_apply. Destructive: the deleted category cannot be restored. Writes to Centreon.",
 		Annotations: deleteTool("Delete host category"),
 	}, hostCategoryDeleteHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Read, &mcp.Tool{
 		Name:        "centreon_host_severity_list",
 		Description: "Retrieve a paginated list of host severities, the ranked priority levels (each carrying a level value and an icon) that mark how critical a host is. Use this to discover severity IDs; for one severity's details by ID use centreon_host_severity_get. Supports page (default 1), limit (default 30, max 100), and name search, and returns stored configuration only. Read-only.",
 		Annotations: readOnlyTool("List host severities"),
 	}, hostSeverityListHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Read, &mcp.Tool{
 		Name:        "centreon_host_severity_get",
 		Description: "Fetch the stored configuration of a single host severity by its numeric ID, including its name, level, and icon. Use this when you already know the severity ID; to search or page through severities use centreon_host_severity_list. Requires id and returns configuration only. Read-only.",
 		Annotations: readOnlyTool("Get host severity"),
 	}, hostSeverityGetHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Write, &mcp.Tool{
 		Name:        "centreon_host_severity_create",
 		Description: "Define a new host severity, a priority tier with a name, a numeric level where lower is more severe, and an icon. Use this to add a ranking tier; to change an existing severity use centreon_host_severity_update, and to remove one use centreon_host_severity_delete. Requires name, level, and iconID, and the new severity stays configuration-only until pushed live with centreon_poller_apply. Writes to Centreon.",
 		Annotations: createTool("Create host severity"),
 	}, hostSeverityCreateHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Write, &mcp.Tool{
 		Name:        "centreon_host_severity_update",
-		Description: "Overwrite the name, alias, level, and icon of an existing host severity identified by its numeric ID. Use this to re-rank a severity added with centreon_host_severity_create; to create a severity use centreon_host_severity_create and to remove one use centreon_host_severity_delete. Requires id, name, level, and iconID, replaces those fields, and the change stays configuration-only until pushed live with centreon_poller_apply. Writes to Centreon.",
+		Description: "Overwrite the name, alias, level, and icon of an existing host severity identified by its numeric ID. Use this to re-rank a severity added with centreon_host_severity_create; to create a severity use centreon_host_severity_create and to remove one use centreon_host_severity_delete. Requires id, name, level, and iconID, replaces those fields, and the change stays configuration-only until pushed live with centreon_poller_apply. Destructive: the values it replaces cannot be restored. Writes to Centreon.",
 		Annotations: updateTool("Update host severity"),
 	}, hostSeverityUpdateHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Delete, &mcp.Tool{
 		Name:        "centreon_host_severity_delete",
-		Description: "Remove a host severity by its numeric ID, clearing that priority tier from any hosts assigned to it. Use this to drop an unused tier; to re-rank it instead use centreon_host_severity_update, and to inspect it first use centreon_host_severity_get. Requires id, and the deletion stays configuration-only until pushed live with centreon_poller_apply. Writes to Centreon.",
+		Description: "Remove a host severity by its numeric ID, clearing that priority tier from any hosts assigned to it. Use this to drop an unused tier; to re-rank it instead use centreon_host_severity_update, and to inspect it first use centreon_host_severity_get. Requires id, and the deletion stays configuration-only until pushed live with centreon_poller_apply. Destructive: the deleted severity cannot be restored. Writes to Centreon.",
 		Annotations: deleteTool("Delete host severity"),
 	}, hostSeverityDeleteHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Read, &mcp.Tool{
 		Name:        "centreon_host_template_list",
 		Description: "Retrieve a paginated list of host templates, the reusable blueprints that hosts inherit checks, macros, and settings from. Use this to find template IDs to pass in the templates field of centreon_host_create or centreon_host_update, or to centreon_host_template_get, which returns one template's macros and parent templates; to define, change, or remove a template use centreon_host_template_create, centreon_host_template_update, or centreon_host_template_delete. Supports page (default 1), limit (default 30, max 100), and name search, and returns stored configuration only. Read-only.",
 		Annotations: readOnlyTool("List host templates"),
 	}, hostTemplateListHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Read, &mcp.Tool{
 		Name:        "centreon_host_template_get",
 		Description: "Fetch the stored configuration of a single host template by its numeric ID, including the custom macros defined on it (password values are null because Centreon never returns them) and its parent templates in the templates field. Use this to see what a template contributes to the hosts that inherit from it; to find template IDs use centreon_host_template_list. Requires id and returns configuration only. On a Centreon without the per-template detail route the tool reports it as unsupported on this Centreon version. Templates expose no notification recipients; for the effective recipients use centreon_notification_policy_host_get or centreon_notification_policy_service_get on a host or service. Read-only.",
 		Annotations: readOnlyTool("Get host template"),
 	}, hostTemplateGetHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Write, &mcp.Tool{
 		Name:        "centreon_host_template_create",
 		Description: "Define a new host template, a reusable blueprint that hosts and other host templates inherit checks, macros, and settings from, with a name and an alias plus an optional check command and arguments, parent templates in inheritance order, categories, and macros, and return its numeric ID. Use this when rolling out a new template; to change one use centreon_host_template_update, to apply it to a host use the templates field of centreon_host_create or centreon_host_update, and to find existing templates use centreon_host_template_list. Requires name and a non-empty alias. Repeated template IDs are removed. The template stays configuration-only until pushed live with centreon_poller_apply. Writes to Centreon.",
 		Annotations: createTool("Create host template"),
 	}, hostTemplateCreateHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Write, &mcp.Tool{
 		Name:        "centreon_host_template_update",
-		Description: "Modify selected fields of an existing host template such as name, alias, check command and arguments, check period, check intervals, parent templates, or categories, leaving unspecified fields untouched, and add, change, or remove its custom macros with setMacros and removeMacros. templates replaces the template's parents with the given host template IDs in inheritance order (find them with centreon_host_template_list), an empty list removes all of them, and repeated IDs are removed. categories replaces the categories you can see with the given host category IDs. Use this to edit a template created with centreon_host_template_create; to create one use that tool and to remove one use centreon_host_template_delete. Requires id, applies a partial update, and the change stays configuration-only until pushed live with centreon_poller_apply. Macro edits are merged into the macros defined directly on the template, so untouched macros and stored passwords are kept: setMacros matches names case-insensitively and needs a value only for a new macro or a new password, and removeMacros ignores a name that is not a direct macro (it may be inherited from a parent template). Centreon does not keep a direct macro whose value and password flag equal the inherited one, nor a non-password direct macro with an empty value that the check command defines, and removing a direct macro makes the inherited value, if any, effective. Centreon applies parent and check command changes before it compares macros, so in a call that also changes templates or checkCommandID, a direct macro equal to what the new parents or command provide is dropped. Macro edits first read the template and then write its full macro set, so a concurrent edit made between the read and the write can be overwritten, and they need the per-template detail route, which the other fields do not. Writes to Centreon.",
+		Description: "Modify selected fields of an existing host template such as name, alias, check command and arguments, check period, check intervals, parent templates, or categories, leaving unspecified fields untouched, and add, change, or remove its custom macros with setMacros and removeMacros. templates replaces the template's parents with the given host template IDs in inheritance order (find them with centreon_host_template_list), an empty list removes all of them, and repeated IDs are removed. categories replaces the categories you can see with the given host category IDs. Use this to edit a template created with centreon_host_template_create; to create one use that tool and to remove one use centreon_host_template_delete. Requires id, applies a partial update, and the change stays configuration-only until pushed live with centreon_poller_apply. Macro edits are merged into the macros defined directly on the template, so untouched macros and stored passwords are kept: setMacros matches names case-insensitively and needs a value only for a new macro or a new password, and removeMacros ignores a name that is not a direct macro (it may be inherited from a parent template). Centreon does not keep a direct macro whose value and password flag equal the inherited one, nor a non-password direct macro with an empty value that the check command defines, and removing a direct macro makes the inherited value, if any, effective. Centreon applies parent and check command changes before it compares macros, so in a call that also changes templates or checkCommandID, a direct macro equal to what the new parents or command provide is dropped. Macro edits first read the template and then write its full macro set, so a concurrent edit made between the read and the write can be overwritten, and they need the per-template detail route, which the other fields do not. Destructive: the values it replaces cannot be restored. Writes to Centreon.",
 		Annotations: updateTool("Update host template"),
 	}, hostTemplateUpdateHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Delete, &mcp.Tool{
 		Name:        "centreon_host_template_delete",
 		Description: "Permanently remove a host template by its numeric ID. Hosts and host templates that inherit from it lose it as a parent, so they stop inheriting its settings and macros, and its service template attachments are removed. Centreon refuses to delete a locked template (is_locked in centreon_host_template_get). Use this to retire a template after moving hosts off it with centreon_host_update, and review each host's services before that move: on some newer Centreon versions (the develop branch, not 25.10) removing a template from a host also deletes the host's services that use service templates only that template linked, including services created by hand. To inspect the template first use centreon_host_template_get. The deletion stays configuration-only until pushed live with centreon_poller_apply. Writes to Centreon.",
 		Annotations: deleteTool("Delete host template"),

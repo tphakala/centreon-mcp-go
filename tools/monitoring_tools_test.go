@@ -239,12 +239,8 @@ func TestMonitoringListHandler_NilResultSerializesAsArray(t *testing.T) {
 	if res.IsError {
 		t.Fatalf("unexpected tool error: %s", textOf(t, res))
 	}
-	text := textOf(t, res)
-	if strings.Contains(text, `"result": null`) {
-		t.Errorf("nil Result must not serialize as null, got: %q", text)
-	}
-	if !strings.Contains(text, `"result": []`) {
-		t.Errorf("nil Result must serialize as an empty array, got: %q", text)
+	if got := fencedField(t, res, "result"); got != "[]" {
+		t.Errorf("nil Result must serialize as an empty array, got: %s", got)
 	}
 }
 

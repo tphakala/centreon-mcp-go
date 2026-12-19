@@ -1,6 +1,8 @@
 package tools
 
 import (
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -104,5 +106,67 @@ func TestUserUpdateHandler_SendsPatchAndReportsSuccess(t *testing.T) {
 	}
 	if !strings.Contains(textOf(t, res), "Updated user 5") {
 		t.Errorf("expected success text, got: %s", textOf(t, res))
+	}
+}
+
+// postedUserFilterBody runs the create handler against a fake Centreon and
+// returns the body it POSTed.
+func postedUserFilterBody(t *testing.T, in CreateUserFilterInput) []byte {
+	t.Helper()
+	var body []byte
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":3}`))
+	}))
+	defer fake.Close()
+
+	client, err := centreon.NewClient(fake.URL, centreon.WithAPIToken("t"))
+	if err != nil {
+		t.Fatalf("new client: %v", err)
+	}
+	res, _, err := userFilterCreateHandler(client, testLogger(t))(t.Context(), &mcp.CallToolRequest{}, in)
+	if err != nil || res.IsError {
+		t.Fatalf("unexpected failure: err=%v res=%s", err, textOf(t, res))
+	}
+	return body
+}
+
+// TestUserFilterCreateHandler_SendsCriteria pins the conversion from the tool's
+// own criterion type to the client's: all four fields reach the criteria list of
+// the POST body, and omitted criteria send an empty list (the client turns a nil
+// slice into [], centreon-go-client v2.6.0 user_filters.go:76).
+func TestUserFilterCreateHandler_SendsCriteria(t *testing.T) {
+	tests := []struct {
+		name     string
+		criteria []FilterCriterionInput
+		want     string
+	}{
+		{
+			"all four fields",
+			[]FilterCriterionInput{{Name: "state", Type: "multi_select", Value: []string{"CRITICAL"}, ObjectType: "service"}},
+			`[{"name":"state","type":"multi_select","value":["CRITICAL"],"object_type":"service"}]`,
+		},
+		{"omitted criteria", nil, `[]`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body := postedUserFilterBody(t, CreateUserFilterInput{Name: "f", Criteria: tt.criteria})
+			// The body holds the filter name and the criteria list, whose key is
+			// the client's (plural) spelling, so take the one key that is not name.
+			var sent map[string]json.RawMessage
+			if err := json.Unmarshal(body, &sent); err != nil {
+				t.Fatalf("request body %q is not JSON: %v", body, err)
+			}
+			delete(sent, "name")
+			if len(sent) != 1 {
+				t.Fatalf("request body %q: want the name and exactly one other key", body)
+			}
+			for key, got := range sent {
+				if string(got) != tt.want {
+					t.Errorf("%s = %s, want %s", key, got, tt.want)
+				}
+			}
+		})
 	}
 }
