@@ -66,7 +66,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that says the call was refused, and the server instructions describe only
   the read tools. With `MCP_READ_ONLY` unset or false every tool is listed as
   before.
-- Breaking: read tool results use a new untrusted-data fence. After a
+- Breaking: results that carry Centreon data use a new untrusted-data fence. After a
   one-line note, the payload is one line of compact JSON between
   `<untrusted-data source="centreon">` and `</untrusted-data>`, each on its
   own line, instead of indented JSON between `<<<CENTREON_DATA_BEGIN>>>` and
