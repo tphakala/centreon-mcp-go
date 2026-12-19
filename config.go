@@ -41,8 +41,9 @@ type Config struct {
 	Token           string
 	AllowSelfSigned bool
 	AllowHTTP       bool
-	// ReadOnly gates the mutating tools. When true (MCP_READ_ONLY=true), tools
-	// that write to Centreon are still listed but refuse with a tool-level error.
+	// ReadOnly selects the read access level. When true (MCP_READ_ONLY=true), the
+	// tools that write to Centreon are not installed on the server, so they are
+	// neither listed nor callable.
 	ReadOnly  bool
 	Transport string
 	HTTPPort  int

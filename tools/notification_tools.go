@@ -8,17 +8,18 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	centreon "github.com/tphakala/centreon-go-client/v2"
 	"github.com/tphakala/centreon-mcp-go/v2/internal/redact"
+	"github.com/tphakala/ruori/policy"
 )
 
 // RegisterNotificationTools registers all notification policy tools.
-func RegisterNotificationTools(s *Registrar, client *centreon.Client, logger *slog.Logger) {
-	addTool(s, &mcp.Tool{
+func RegisterNotificationTools(s *policy.Registrar, client *centreon.Client, logger *slog.Logger) {
+	addTool(s, policy.Read, &mcp.Tool{
 		Name:        "centreon_notification_policy_host_get",
 		Description: "Fetch the notification policy of one host identified by its numeric hostID: whether notifications are enabled and which users and contact groups are notified. The recipient lists are the effective ones Centreon resolves on the server after host template inheritance and the platform inheritance mode, so templates have no separate recipient list to look up. Only active users and contact groups are listed, and with a non-admin token only those visible through the caller's ACL groups, so an empty list can be legitimate: notifications are disabled on the host, the recipients are inactive, or none is in the caller's ACL scope. is_notification_enabled reflects the monitoring engine and is false when notifications are disabled on the host or on its poller, and a host not yet deployed to a poller returns HTTP 404. For a service use centreon_notification_policy_service_get; to resolve recipients use centreon_user_list or centreon_contact_group_list. Read-only.",
 		Annotations: readOnlyTool("Get host notification policy"),
 	}, notificationPolicyHostGetHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Read, &mcp.Tool{
 		Name:        "centreon_notification_policy_service_get",
 		Description: "Fetch the notification policy of one service, identified by both its numeric hostID and serviceID: whether notifications are enabled and which users and contact groups are notified. The recipient lists are the effective ones Centreon resolves on the server after service template inheritance and the platform inheritance mode, and they fall back to the host's recipients when the service uses only host contacts or resolves none of its own. Only active users and contact groups are listed, and with a non-admin token only those visible through the caller's ACL groups, so an empty list can be legitimate: the recipients are inactive, or none is in the caller's ACL scope. is_notification_enabled reflects the monitoring engine and is false when notifications are disabled on the service or on its poller. Centreon cannot return a policy for a deactivated service (is_activated false in centreon_service_list_by_host), so skip those; when the tool can confirm it, its error says the service is deactivated. For the host-level policy use centreon_notification_policy_host_get; to resolve recipients use centreon_user_list or centreon_contact_group_list. Read-only.",
 		Annotations: readOnlyTool("Get service notification policy"),

@@ -6,6 +6,7 @@ require (
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/quasilyte/go-ruleguard/dsl v0.3.23
 	github.com/tphakala/centreon-go-client/v2 v2.6.0
+	github.com/tphakala/ruori v0.1.1
 	golang.org/x/sync v0.25.0
 )
 

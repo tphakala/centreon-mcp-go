@@ -9,131 +9,132 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	centreon "github.com/tphakala/centreon-go-client/v2"
 	"github.com/tphakala/centreon-mcp-go/v2/internal/redact"
+	"github.com/tphakala/ruori/policy"
 )
 
 // RegisterServiceConfigTools registers all service configuration tools.
-func RegisterServiceConfigTools(s *Registrar, client *centreon.Client, logger *slog.Logger) {
-	addTool(s, &mcp.Tool{
+func RegisterServiceConfigTools(s *policy.Registrar, client *centreon.Client, logger *slog.Logger) {
+	addTool(s, policy.Read, &mcp.Tool{
 		Name:        "centreon_service_list",
 		Description: "Retrieve stored service configuration records across all hosts, with optional name search and pagination. Use this to inventory configured services; for live runtime status call centreon_monitoring_service_list instead, and to restrict the listing to one host use centreon_service_list_by_host. Returns page 1 with 30 results by default (maximum 100 per page) and reflects saved configuration only. Read-only.",
 		Annotations: readOnlyTool("List services"),
 	}, serviceListHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Read, &mcp.Tool{
 		Name:        "centreon_service_list_by_host",
 		Description: "List the stored service configurations attached to one host, identified by its hostID, with optional name search and pagination. Use this instead of centreon_service_list when you already know the parent host, and to fetch one service's full stored configuration by its id use centreon_service_get. Returns page 1 with 30 results by default (maximum 100 per page) and reflects saved configuration, not live monitoring. Read-only.",
 		Annotations: readOnlyTool("List services by host"),
 	}, serviceListByHostHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Read, &mcp.Tool{
 		Name:        "centreon_service_get",
 		Description: "Fetch the full stored configuration of one service by its numeric id, including check, notification, and flapping settings plus the custom macros defined directly on the service (macros inherited from service templates are not included unless includeInherited is set, and command macros never are; centreon_service_template_get shows a template's own macros). Set includeInherited to true to add effective_macros, the $_SERVICE*$ macros that apply to the service: each entry has name, value, is_password, description, inherited, and source (the service itself, or the service template that owns the winning definition). Password values are always null, a macro hidden by an earlier one of the same name is omitted, host macros ($_HOST*$, get them with centreon_host_get includeInherited on the service's host_id) and check command macros are not included, and the call costs one extra request for the service plus one per template. It fails when the macros cannot be resolved, for example when a template route is missing or the template chain is too deep; retry without includeInherited then. Use this after finding the id with centreon_service_list or centreon_service_list_by_host; for live runtime status use centreon_monitoring_resource_service_get instead. The per-service detail endpoint exists on Centreon 25.10 and later only, so on an older Centreon the tool reports it as unsupported on this Centreon version. Read-only.",
 		Annotations: readOnlyTool("Get service"),
 	}, serviceGetHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Write, &mcp.Tool{
 		Name:        "centreon_service_create",
 		Description: "Add a new service configuration to a host, requiring the parent hostID and a service name, and optionally inheriting settings from a service template plus a check command, service groups, categories, and custom macros. Use this to define a service; to change an existing one call centreon_service_update, and to remove one call centreon_service_delete. The service is saved to configuration only and does not begin monitoring until centreon_poller_apply pushes the change to the pollers. Writes to Centreon.",
 		Annotations: createTool("Create service"),
 	}, serviceCreateHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Write, &mcp.Tool{
 		Name:        "centreon_service_update",
-		Description: "Modify selected fields of an existing service configuration identified by its id, such as name, comment, check command, check intervals, active-check mode, or activation, leaving unspecified fields unchanged, and add, change, or remove its custom macros with setMacros and removeMacros. serviceTemplateID moves the service onto another service template (find IDs with centreon_service_template_list); it cannot remove the template. Use this to adjust a service already created with centreon_service_create; to add a new one use that tool and to remove one use centreon_service_delete. This is a partial update saved to configuration only, taking effect after centreon_poller_apply pushes it to the pollers. Macro edits are merged into the macros defined directly on the service, so untouched macros and stored passwords are kept: setMacros matches names case-insensitively and needs a value only for a new macro or a new password, and removeMacros ignores a name that is not a direct macro (it may be inherited from a template). Centreon does not keep a direct macro whose value and password flag equal the inherited one, nor a non-password direct macro with an empty value that the check command defines, and removing a direct macro makes the inherited value, if any, effective. Macro edits first read the service and then write its full macro set, so a concurrent edit made between the read and the write can be overwritten, and they need the per-service detail route, which the other fields do not. Writes to Centreon.",
+		Description: "Modify selected fields of an existing service configuration identified by its id, such as name, comment, check command, check intervals, active-check mode, or activation, leaving unspecified fields unchanged, and add, change, or remove its custom macros with setMacros and removeMacros. serviceTemplateID moves the service onto another service template (find IDs with centreon_service_template_list); it cannot remove the template. Use this to adjust a service already created with centreon_service_create; to add a new one use that tool and to remove one use centreon_service_delete. This is a partial update saved to configuration only, taking effect after centreon_poller_apply pushes it to the pollers. Macro edits are merged into the macros defined directly on the service, so untouched macros and stored passwords are kept: setMacros matches names case-insensitively and needs a value only for a new macro or a new password, and removeMacros ignores a name that is not a direct macro (it may be inherited from a template). Centreon does not keep a direct macro whose value and password flag equal the inherited one, nor a non-password direct macro with an empty value that the check command defines, and removing a direct macro makes the inherited value, if any, effective. Macro edits first read the service and then write its full macro set, so a concurrent edit made between the read and the write can be overwritten, and they need the per-service detail route, which the other fields do not. Destructive: the values it replaces cannot be restored. Writes to Centreon.",
 		Annotations: updateTool("Update service"),
 	}, serviceUpdateHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Delete, &mcp.Tool{
 		Name:        "centreon_service_delete",
 		Description: "Permanently remove a service configuration identified by its id. Use this to delete a service defined with centreon_service_create; to change one without removing it use centreon_service_update instead. The deletion is applied to configuration only and takes effect once centreon_poller_apply pushes it to the pollers. Writes to Centreon.",
 		Annotations: deleteTool("Delete service"),
 	}, serviceDeleteHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Read, &mcp.Tool{
 		Name:        "centreon_service_group_list",
 		Description: "List stored service group configurations, the named collections that bundle services together, with optional name search and pagination. Use this rather than centreon_service_list, which returns individual services; create a group with centreon_service_group_create and remove one with centreon_service_group_delete. Returns page 1 with 30 results by default (maximum 100 per page) and reflects saved configuration only. Read-only.",
 		Annotations: readOnlyTool("List service groups"),
 	}, serviceGroupListHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Write, &mcp.Tool{
 		Name:        "centreon_service_group_create",
 		Description: "Define a new service group, a named collection of services, requiring a group name and accepting an optional alias. Use this for grouping rather than centreon_service_create, which defines an individual service; list existing groups with centreon_service_group_list and remove one with centreon_service_group_delete. The group is saved to configuration only and takes effect after centreon_poller_apply pushes it to the pollers. Writes to Centreon.",
 		Annotations: createTool("Create service group"),
 	}, serviceGroupCreateHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Delete, &mcp.Tool{
 		Name:        "centreon_service_group_delete",
-		Description: "Remove a service group configuration identified by its id, deleting the grouping without affecting the member services themselves. Use this to undo a group created with centreon_service_group_create; to review existing groups first call centreon_service_group_list. The deletion is saved to configuration only and takes effect once centreon_poller_apply pushes it to the pollers. Writes to Centreon.",
+		Description: "Remove a service group configuration identified by its id, deleting the grouping without affecting the member services themselves. Use this to undo a group created with centreon_service_group_create; to review existing groups first call centreon_service_group_list. The deletion is saved to configuration only and takes effect once centreon_poller_apply pushes it to the pollers. Destructive: the deleted group cannot be restored. Writes to Centreon.",
 		Annotations: deleteTool("Delete service group"),
 	}, serviceGroupDeleteHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Read, &mcp.Tool{
 		Name:        "centreon_service_category_list",
 		Description: "List stored service category configurations, the labels used to classify services for filtering and reporting, with optional name search and pagination. Use this rather than centreon_service_group_list, which returns groupings of services; create a category with centreon_service_category_create and remove one with centreon_service_category_delete. Returns page 1 with 30 results by default (maximum 100 per page) and reflects saved configuration only. Read-only.",
 		Annotations: readOnlyTool("List service categories"),
 	}, serviceCategoryListHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Write, &mcp.Tool{
 		Name:        "centreon_service_category_create",
 		Description: "Define a new service category, a classification label applied to services, requiring a category name and accepting an optional alias. Use this for classification rather than centreon_service_group_create, which builds a collection of services; list existing categories with centreon_service_category_list and remove one with centreon_service_category_delete. The category is saved to configuration only and takes effect after centreon_poller_apply pushes it to the pollers. Writes to Centreon.",
 		Annotations: createTool("Create service category"),
 	}, serviceCategoryCreateHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Delete, &mcp.Tool{
 		Name:        "centreon_service_category_delete",
-		Description: "Remove a service category configuration identified by its id, deleting the classification label without affecting the services that carried it. Use this to undo a category created with centreon_service_category_create; to review existing categories first call centreon_service_category_list. The deletion is saved to configuration only and takes effect once centreon_poller_apply pushes it to the pollers. Writes to Centreon.",
+		Description: "Remove a service category configuration identified by its id, deleting the classification label without affecting the services that carried it. Use this to undo a category created with centreon_service_category_create; to review existing categories first call centreon_service_category_list. The deletion is saved to configuration only and takes effect once centreon_poller_apply pushes it to the pollers. Destructive: the deleted category cannot be restored. Writes to Centreon.",
 		Annotations: deleteTool("Delete service category"),
 	}, serviceCategoryDeleteHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Read, &mcp.Tool{
 		Name:        "centreon_service_severity_list",
 		Description: "List stored service severity configurations, the prioritization levels that rank how critical a service is, with optional name search and pagination. Use this rather than centreon_service_category_list, which returns classification labels; create a severity with centreon_service_severity_create, change one with centreon_service_severity_update, and remove one with centreon_service_severity_delete. Returns page 1 with 30 results by default (maximum 100 per page) and reflects saved configuration only. Read-only.",
 		Annotations: readOnlyTool("List service severities"),
 	}, serviceSeverityListHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Write, &mcp.Tool{
 		Name:        "centreon_service_severity_create",
 		Description: "Define a new service severity, a prioritization level for ranking services, requiring a name, a numeric level where a lower number is more severe, and an icon id, with an optional alias. Use this to add a severity; to overwrite an existing one call centreon_service_severity_update, and to remove one call centreon_service_severity_delete. The severity is saved to configuration only and takes effect after centreon_poller_apply pushes it to the pollers. Writes to Centreon.",
 		Annotations: createTool("Create service severity"),
 	}, serviceSeverityCreateHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Write, &mcp.Tool{
 		Name:        "centreon_service_severity_update",
-		Description: "Overwrite an existing service severity identified by its id, replacing its name, numeric level (lower is more severe), icon id, and optional alias as a full update that sets every field, so supply all intended values. Use this to change a severity created with centreon_service_severity_create; to remove one instead call centreon_service_severity_delete. The change is saved to configuration only and takes effect after centreon_poller_apply pushes it to the pollers. Writes to Centreon.",
+		Description: "Overwrite an existing service severity identified by its id, replacing its name, numeric level (lower is more severe), icon id, and optional alias as a full update that sets every field, so supply all intended values. Use this to change a severity created with centreon_service_severity_create; to remove one instead call centreon_service_severity_delete. The change is saved to configuration only and takes effect after centreon_poller_apply pushes it to the pollers. Destructive: the values it replaces cannot be restored. Writes to Centreon.",
 		Annotations: updateTool("Update service severity"),
 	}, serviceSeverityUpdateHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Delete, &mcp.Tool{
 		Name:        "centreon_service_severity_delete",
-		Description: "Remove a service severity configuration identified by its id, deleting the prioritization level from the platform. Use this to undo a severity created with centreon_service_severity_create; to change one instead call centreon_service_severity_update. The deletion is saved to configuration only and takes effect once centreon_poller_apply pushes it to the pollers. Writes to Centreon.",
+		Description: "Remove a service severity configuration identified by its id, deleting the prioritization level from the platform. Use this to undo a severity created with centreon_service_severity_create; to change one instead call centreon_service_severity_update. The deletion is saved to configuration only and takes effect once centreon_poller_apply pushes it to the pollers. Destructive: the deleted severity cannot be restored. Writes to Centreon.",
 		Annotations: deleteTool("Delete service severity"),
 	}, serviceSeverityDeleteHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Read, &mcp.Tool{
 		Name:        "centreon_service_template_list",
 		Description: "List stored service template configurations, the reusable presets that new services inherit their settings from, with optional name search and pagination. Use this to find a template id to pass to centreon_service_create, to serviceTemplateID of centreon_service_update, or to centreon_service_template_get, which returns one template's macros and parents; to define, change, or remove a template use centreon_service_template_create, centreon_service_template_update, or centreon_service_template_delete; for actual services rather than their templates use centreon_service_list. Returns page 1 with 30 results by default (maximum 100 per page) and reflects saved configuration only. Read-only.",
 		Annotations: readOnlyTool("List service templates"),
 	}, serviceTemplateListHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Read, &mcp.Tool{
 		Name:        "centreon_service_template_get",
 		Description: "Fetch the stored configuration of a single service template by its numeric id, including the custom macros defined on it (password values are null because Centreon never returns them), its parent service template in service_template_id, and the host templates it is attached to in host_templates. Use this to see what a template contributes to the services that inherit from it; to find template ids use centreon_service_template_list. Requires id and returns configuration only. On a Centreon without the per-template detail route the tool reports it as unsupported on this Centreon version. Templates expose no notification recipients; for the effective recipients use centreon_notification_policy_host_get or centreon_notification_policy_service_get on a host or service. Read-only.",
 		Annotations: readOnlyTool("Get service template"),
 	}, serviceTemplateGetHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Write, &mcp.Tool{
 		Name:        "centreon_service_template_create",
 		Description: "Define a new service template, a reusable preset that services and other service templates inherit checks, macros, and settings from, with a name and an alias plus an optional check command and arguments, a parent service template (serviceTemplateID), the host templates it is linked to (hostTemplates), service categories, and macros, and return its numeric ID. Use this when rolling out a new template; to change one use centreon_service_template_update, to put existing services on it use serviceTemplateID of centreon_service_update, to create a service from it use centreon_service_create, and to find templates use centreon_service_template_list. Requires name and a non-empty alias. Repeated host template IDs are removed. The template stays configuration-only until pushed live with centreon_poller_apply. Writes to Centreon.",
 		Annotations: createTool("Create service template"),
 	}, serviceTemplateCreateHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Write, &mcp.Tool{
 		Name:        "centreon_service_template_update",
-		Description: "Modify selected fields of an existing service template such as name, alias, check command and arguments, check period, check intervals, parent service template, linked host templates, or service categories, leaving unspecified fields untouched, and add, change, or remove its custom macros with setMacros and removeMacros. serviceTemplateID replaces the parent service template (find IDs with centreon_service_template_list) and cannot remove it. hostTemplates replaces the host templates it is linked to with the given IDs, an empty list detaches all of them, and repeated IDs are removed. serviceCategories replaces the categories you can see with the given service category IDs. Use this to edit a template created with centreon_service_template_create; to create one use that tool and to remove one use centreon_service_template_delete. Requires id, applies a partial update, and the change stays configuration-only until pushed live with centreon_poller_apply. Macro edits are merged into the macros defined directly on the template, so untouched macros and stored passwords are kept: setMacros matches names case-insensitively and needs a value only for a new macro or a new password, and removeMacros ignores a name that is not a direct macro (it may be inherited from a parent service template). Centreon does not keep a direct macro whose value and password flag equal the inherited one, nor a non-password direct macro with an empty value that the check command defines, and removing a direct macro makes the inherited value, if any, effective. Macro edits first read the template and then write its full macro set, so a concurrent edit made between the read and the write can be overwritten, and they need the per-template detail route, which the other fields do not. Writes to Centreon.",
+		Description: "Modify selected fields of an existing service template such as name, alias, check command and arguments, check period, check intervals, parent service template, linked host templates, or service categories, leaving unspecified fields untouched, and add, change, or remove its custom macros with setMacros and removeMacros. serviceTemplateID replaces the parent service template (find IDs with centreon_service_template_list) and cannot remove it. hostTemplates replaces the host templates it is linked to with the given IDs, an empty list detaches all of them, and repeated IDs are removed. serviceCategories replaces the categories you can see with the given service category IDs. Use this to edit a template created with centreon_service_template_create; to create one use that tool and to remove one use centreon_service_template_delete. Requires id, applies a partial update, and the change stays configuration-only until pushed live with centreon_poller_apply. Macro edits are merged into the macros defined directly on the template, so untouched macros and stored passwords are kept: setMacros matches names case-insensitively and needs a value only for a new macro or a new password, and removeMacros ignores a name that is not a direct macro (it may be inherited from a parent service template). Centreon does not keep a direct macro whose value and password flag equal the inherited one, nor a non-password direct macro with an empty value that the check command defines, and removing a direct macro makes the inherited value, if any, effective. Macro edits first read the template and then write its full macro set, so a concurrent edit made between the read and the write can be overwritten, and they need the per-template detail route, which the other fields do not. Destructive: the values it replaces cannot be restored. Writes to Centreon.",
 		Annotations: updateTool("Update service template"),
 	}, serviceTemplateUpdateHandler(client, logger))
 
-	addTool(s, &mcp.Tool{
+	addTool(s, policy.Delete, &mcp.Tool{
 		Name:        "centreon_service_template_delete",
 		Description: "Permanently remove a service template by its numeric ID. Centreon does not refuse the deletion when services or other service templates inherit from it, and it does not move them, so move them first with centreon_service_update or centreon_service_template_update. Centreon answers HTTP 500 instead of refusing cleanly when the template is locked (is_locked in centreon_service_template_get). Use this to retire a template; to inspect it first use centreon_service_template_get. The deletion stays configuration-only until pushed live with centreon_poller_apply. Writes to Centreon.",
 		Annotations: deleteTool("Delete service template"),

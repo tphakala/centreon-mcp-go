@@ -335,7 +335,7 @@ func TestNotificationPolicyServiceGet_NoFollowUpUnless500(t *testing.T) {
 			if tc.wantError {
 				checkContains(t, text, nil, []string{"not an outage"})
 			} else {
-				checkContains(t, text, []string{UntrustedBegin}, nil)
+				unwrapUntrusted(t, text)
 			}
 		})
 	}

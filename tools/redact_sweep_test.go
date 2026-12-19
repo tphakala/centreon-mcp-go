@@ -142,8 +142,7 @@ func TestAllTools_ErrorNeverEchoesCredential(t *testing.T) {
 	}
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	s := mcp.NewServer(&mcp.Implementation{Name: "leak-sweep", Version: "test"}, nil)
-	RegisterAll(s, client, logger, "https://display.example.com", false)
+	s := newToolServer("leak-sweep", client, logger, "https://display.example.com", false)
 	ctx := t.Context()
 	cs := connectServerSession(t, ctx, s)
 

@@ -3,15 +3,18 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	centreon "github.com/tphakala/centreon-go-client/v2"
+	"github.com/tphakala/ruori/policy"
 )
 
 // connectServerSession connects an in-memory client to an already-built server
@@ -34,19 +37,61 @@ func connectServerSession(t *testing.T, ctx context.Context, s *mcp.Server) *mcp
 	return cs
 }
 
+// newToolServer builds a server with every tool registered against client, in
+// the given read-only mode, installed through the policy registrar.
+func newToolServer(name string, client *centreon.Client, logger *slog.Logger, host string, readOnly bool) *mcp.Server {
+	r := NewRegistrar(client, logger, host, readOnly)
+	s := mcp.NewServer(&mcp.Implementation{Name: name, Version: "test"}, &mcp.ServerOptions{SchemaCache: r.SchemaCache()})
+	r.Install(s)
+	return s
+}
+
 // registerAllSession builds a server with every tool registered against client,
 // in the given read-only mode, and returns a connected client session.
 func registerAllSession(t *testing.T, ctx context.Context, client *centreon.Client, readOnly bool) *mcp.ClientSession {
 	t.Helper()
-	s := mcp.NewServer(&mcp.Implementation{Name: "readonly-test", Version: "test"}, nil)
-	RegisterAll(s, client, nil, "https://ro.example.com", readOnly)
-	return connectServerSession(t, ctx, s)
+	return connectServerSession(t, ctx, newToolServer("readonly-test", client, nil, "https://ro.example.com", readOnly))
 }
 
-// TestReadOnly_MutatingToolsRefuse pins the #81 acceptance path: with read-only
-// mode on, every mutating tool refuses with a clear tool-level error naming the
-// tool, and the underlying Centreon API is never contacted.
-func TestReadOnly_MutatingToolsRefuse(t *testing.T) {
+// listedTools returns the tools a session lists, by name.
+func listedTools(t *testing.T, ctx context.Context, cs *mcp.ClientSession) map[string]*mcp.Tool {
+	t.Helper()
+	got := map[string]*mcp.Tool{}
+	for tool, err := range cs.Tools(ctx, nil) {
+		if err != nil {
+			t.Fatalf("listing tools: %v", err)
+		}
+		got[tool.Name] = tool
+	}
+	return got
+}
+
+// toolFace is the whole advertised surface of a tool, so a cross-mode divergence
+// in any annotation, the input schema, or the description is caught.
+type toolFace struct {
+	Annotations *mcp.ToolAnnotations
+	Schema      string
+	Description string
+}
+
+func faceOf(t *testing.T, tool *mcp.Tool) toolFace {
+	t.Helper()
+	var schema string
+	if tool.InputSchema != nil {
+		b, err := json.Marshal(tool.InputSchema)
+		if err != nil {
+			t.Fatalf("marshal input schema for %s: %v", tool.Name, err)
+		}
+		schema = string(b)
+	}
+	return toolFace{tool.Annotations, schema, tool.Description}
+}
+
+// TestReadOnly_HidesMutatingTools pins the #81 acceptance path under the policy
+// registrar: read-only mode lists exactly the tools annotated read-only, each
+// with the same surface it has in full mode, and a call to a hidden tool is an
+// unknown-tool error that never reaches the Centreon API.
+func TestReadOnly_HidesMutatingTools(t *testing.T) {
 	var calls atomic.Int64
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		calls.Add(1)
@@ -60,53 +105,96 @@ func TestReadOnly_MutatingToolsRefuse(t *testing.T) {
 		t.Fatalf("new client: %v", err)
 	}
 	ctx := t.Context()
-	cs := registerAllSession(t, ctx, client, true)
+	rw := listedTools(t, ctx, registerAllSession(t, ctx, client, false))
+	roSession := registerAllSession(t, ctx, client, true)
+	ro := listedTools(t, ctx, roSession)
 
-	// One representative per mutating category, including the two reclassified
-	// operations tools (submit, check) and the fleet-wide poller reload.
-	cases := []struct {
-		name string
-		args map[string]any
-	}{
-		{"centreon_poller_apply_all", map[string]any{}},
-		{"centreon_host_delete", map[string]any{"id": 1}},
-		{"centreon_service_delete", map[string]any{"id": 1}},
-		{"centreon_host_template_create", map[string]any{"name": "x", "alias": "x"}},
-		{"centreon_host_template_update", map[string]any{"id": 1}},
-		{"centreon_host_template_delete", map[string]any{"id": 1}},
-		{"centreon_service_template_create", map[string]any{"name": "x", "alias": "x"}},
-		{"centreon_service_template_update", map[string]any{"id": 1}},
-		{"centreon_service_template_delete", map[string]any{"id": 1}},
-		{"centreon_downtime_cancel", map[string]any{"id": 1}},
-		{"centreon_time_period_delete", map[string]any{"id": 1}},
-		{"centreon_command_create", map[string]any{"name": "x", "type": "check", "commandLine": "x"}},
-		{"centreon_acknowledgement_host_cancel", map[string]any{"hostID": 1}},
-		{"centreon_resource_submit", map[string]any{"type": "host", "id": 1, "status": 0, "output": "x"}},
-		{"centreon_resource_check", map[string]any{"type": "host", "id": 1}},
-		// A createTool-annotated write tool, so the refuse path is proven for the
-		// create annotation too, not only update and delete.
-		{"centreon_resource_comment", map[string]any{"type": "host", "id": 1, "comment": "x"}},
+	if len(ro) == 0 {
+		t.Fatal("read-only mode lists no tools")
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: tc.name, Arguments: tc.args})
-			if err != nil {
-				t.Fatalf("CallTool returned a protocol error: %v", err)
-			}
-			if !res.IsError {
-				t.Fatalf("expected a tool-level error, got success")
-			}
-			text := textOf(t, res)
-			if !strings.Contains(text, "read-only mode") {
-				t.Errorf("refusal message missing 'read-only mode': %q", text)
-			}
-			if !strings.Contains(text, tc.name) {
-				t.Errorf("refusal message does not name the tool %q: %q", tc.name, text)
-			}
-		})
+	for name, tool := range ro {
+		full, ok := rw[name]
+		if !ok {
+			t.Errorf("tool %q is listed in read-only mode but not in full mode", name)
+			continue
+		}
+		if !reflect.DeepEqual(faceOf(t, tool), faceOf(t, full)) {
+			t.Errorf("tool %q surface differs across modes:\n full:      %+v\n read-only: %+v", name, faceOf(t, full), faceOf(t, tool))
+		}
+	}
+
+	// The hidden set is exactly the full-mode tools that are not read-only.
+	var wantHidden, gotHidden []string
+	for name, tool := range rw {
+		if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint {
+			wantHidden = append(wantHidden, name)
+		}
+		if _, ok := ro[name]; !ok {
+			gotHidden = append(gotHidden, name)
+		}
+	}
+	slices.Sort(wantHidden)
+	slices.Sort(gotHidden)
+	if len(wantHidden) == 0 {
+		t.Fatal("full mode has no mutating tools, the hidden-set check is vacuous")
+	}
+	if !slices.Equal(wantHidden, gotHidden) {
+		t.Errorf("hidden tools = %v, want exactly the tools without ReadOnlyHint %v", gotHidden, wantHidden)
+	}
+
+	_, err = roSession.CallTool(ctx, &mcp.CallToolParams{Name: "centreon_host_delete", Arguments: map[string]any{"id": 1}})
+	if err == nil || !strings.Contains(err.Error(), "unknown tool") {
+		t.Errorf("call to a hidden tool: err = %v, want an unknown-tool error", err)
 	}
 	if calls.Load() != 0 {
 		t.Errorf("Centreon backend was contacted %d times in read-only mode, want 0", calls.Load())
+	}
+}
+
+// wantClassByName derives a tool's access class from its name alone: the verb
+// comes last (centreon_host_delete), so the class follows the suffix. A name
+// with an unknown verb defaults to Read, which makes a new write verb fail
+// TestToolClasses_FollowNames until its suffix is added here.
+func wantClassByName(name string) policy.Class {
+	switch {
+	case strings.HasSuffix(name, "_delete"), strings.HasSuffix(name, "_cancel"):
+		return policy.Delete
+	case strings.HasSuffix(name, "_create"), strings.HasSuffix(name, "_update"),
+		strings.HasPrefix(name, "centreon_resource_"), strings.HasPrefix(name, "centreon_poller_apply"):
+		return policy.Write
+	default:
+		return policy.Read
+	}
+}
+
+// TestToolClasses_FollowNames pins the explicit class given at each addTool call
+// against the naming convention. policy.AddTool accepts a delete tool registered
+// as Write, and a write tool registered as Read when it also carries a read-only
+// annotation, because annotations and class would agree; only an independent
+// derivation from the name catches either.
+func TestToolClasses_FollowNames(t *testing.T) {
+	r := NewRegistrar(&centreon.Client{}, nil, "https://classes.example.com", false)
+	registered, err := r.Tools(t.Context())
+	if err != nil {
+		t.Fatalf("listing tools: %v", err)
+	}
+	counts := map[policy.Class]int{}
+	for _, tool := range registered {
+		want := wantClassByName(tool.Name)
+		counts[want]++
+		got, ok := r.ClassOf(tool.Name)
+		if !ok {
+			t.Errorf("%s: no class recorded", tool.Name)
+			continue
+		}
+		if got != want {
+			t.Errorf("%s: class = %v, want %v", tool.Name, got, want)
+		}
+	}
+	for _, c := range []policy.Class{policy.Read, policy.Write, policy.Delete} {
+		if counts[c] == 0 {
+			t.Errorf("no tool expected in class %v, the check is vacuous", c)
+		}
 	}
 }
 
@@ -133,109 +221,7 @@ func TestReadOnly_ReadToolsStillWork(t *testing.T) {
 	if res.IsError {
 		t.Fatalf("read tool must work in read-only mode, got error: %s", textOf(t, res))
 	}
-	if !strings.Contains(textOf(t, res), UntrustedBegin) {
-		t.Errorf("read tool output is not fenced")
-	}
-}
-
-// TestReadOnly_ToolListIdentical pins that read-only mode changes only handlers,
-// not the advertised tool surface: names, the full annotations, the input schema,
-// and the description are identical in both modes, so a client caching tools/list
-// sees no difference.
-func TestReadOnly_ToolListIdentical(t *testing.T) {
-	ctx := t.Context()
-	// The whole advertised surface per tool, not just a couple of fields, so a
-	// cross-mode divergence in any annotation, the schema, or the description is
-	// caught.
-	type toolFace struct {
-		Annotations *mcp.ToolAnnotations
-		Schema      string
-		Description string
-	}
-	collect := func(readOnly bool) map[string]toolFace {
-		cs := registerAllSession(t, ctx, &centreon.Client{}, readOnly)
-		got := map[string]toolFace{}
-		for tool, err := range cs.Tools(ctx, nil) {
-			if err != nil {
-				t.Fatalf("listing tools: %v", err)
-			}
-			var schema string
-			if tool.InputSchema != nil {
-				b, mErr := json.Marshal(tool.InputSchema)
-				if mErr != nil {
-					t.Fatalf("marshal input schema for %s: %v", tool.Name, mErr)
-				}
-				schema = string(b)
-			}
-			got[tool.Name] = toolFace{tool.Annotations, schema, tool.Description}
-		}
-		return got
-	}
-	rw := collect(false)
-	ro := collect(true)
-	if len(rw) != len(ro) {
-		t.Fatalf("tool count differs: read-write %d, read-only %d", len(rw), len(ro))
-	}
-	for name, a := range rw {
-		b, ok := ro[name]
-		if !ok {
-			t.Errorf("tool %q present in read-write but missing in read-only", name)
-			continue
-		}
-		if !reflect.DeepEqual(a, b) {
-			t.Errorf("tool %q surface differs across modes:\n read-write: %+v\n read-only:  %+v", name, a, b)
-		}
-	}
-}
-
-// TestAddTool_ReadOnlyPolicyKeyedOffAnnotation pins the choke point: in read-only
-// mode a read-annotated tool still runs, a mutating tool is refused without
-// running, and a tool with NO annotations fails closed (refused).
-func TestAddTool_ReadOnlyPolicyKeyedOffAnnotation(t *testing.T) {
-	ctx := t.Context()
-	s := mcp.NewServer(&mcp.Implementation{Name: "addtool-test", Version: "0"}, nil)
-	r := &Registrar{server: s, readOnly: true}
-
-	var readRan, mutRan, noAnnRan atomic.Bool
-	mk := func(ran *atomic.Bool) func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, any, error) {
-		return func(_ context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
-			ran.Store(true)
-			res, v := textResult("ran")
-			return res, v, nil
-		}
-	}
-	addTool(r, &mcp.Tool{Name: "t_read", Description: "read", Annotations: readOnlyTool("read")}, mk(&readRan))
-	addTool(r, &mcp.Tool{Name: "t_mut", Description: "mut", Annotations: updateTool("mut")}, mk(&mutRan))
-	addTool(r, &mcp.Tool{Name: "t_noann", Description: "noann", Annotations: nil}, mk(&noAnnRan))
-
-	cs := connectServerSession(t, ctx, s)
-
-	readRes, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "t_read"})
-	if err != nil {
-		t.Fatalf("CallTool t_read: %v", err)
-	}
-	if readRes.IsError || !readRan.Load() {
-		t.Errorf("read-annotated tool must run in read-only mode (isError=%v, ran=%v)", readRes.IsError, readRan.Load())
-	}
-
-	for _, tc := range []struct {
-		name string
-		ran  *atomic.Bool
-	}{
-		{"t_mut", &mutRan},
-		{"t_noann", &noAnnRan},
-	} {
-		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: tc.name})
-		if err != nil {
-			t.Fatalf("CallTool %s: %v", tc.name, err)
-		}
-		if !res.IsError {
-			t.Errorf("%s must be refused in read-only mode", tc.name)
-		}
-		if tc.ran.Load() {
-			t.Errorf("%s handler ran but should have been short-circuited", tc.name)
-		}
-	}
+	unwrapUntrusted(t, textOf(t, res))
 }
 
 // TestAnnotations_SubmitAndCheckAreDestructive pins the #81 reclassification: the

@@ -2685,9 +2685,10 @@ func TestServerSource_EnvModeSharesOneServer(t *testing.T) {
 }
 
 // TestServerSource_EnvModeHonoursReadOnly pins that the env-mode source builds
-// its shared server with the configured read-only setting: a mutating tool is
-// refused with the read-only error when MCP_READ_ONLY is set and is not refused
-// that way when it is not.
+// its shared server with the configured read-only setting: with MCP_READ_ONLY
+// set, a mutating tool is not offered and a call to it gets the unknown-tool
+// protocol error; without it, the call is served (here as a tool-level result
+// from the probe-only client).
 func TestServerSource_EnvModeHonoursReadOnly(t *testing.T) {
 	for _, readOnly := range []bool{true, false} {
 		t.Run(fmt.Sprintf("readOnly=%v", readOnly), func(t *testing.T) {
@@ -2708,12 +2709,15 @@ func TestServerSource_EnvModeHonoursReadOnly(t *testing.T) {
 			t.Cleanup(func() { _ = cs.Close() })
 
 			res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "centreon_host_delete", Arguments: map[string]any{"id": 1}})
-			if err != nil {
-				t.Fatalf("call tool: %v", err)
+			if readOnly {
+				const want = `unknown tool "centreon_host_delete"`
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Fatalf("readOnly=true: err = %v, want a protocol error containing %s", err, want)
+				}
+				return
 			}
-			refused := strings.Contains(callToolText(t, res), "read-only mode")
-			if refused != readOnly {
-				t.Fatalf("readOnly=%v: refused with the read-only error = %v, text %q", readOnly, refused, callToolText(t, res))
+			if err != nil {
+				t.Fatalf("readOnly=false: call tool: %v (result %v)", err, res)
 			}
 		})
 	}

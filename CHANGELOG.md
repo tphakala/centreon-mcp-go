@@ -60,6 +60,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `centreon_service_create` no longer takes `alias`. Centreon's service create
   schemas, on-premises and Cloud, define no alias and refuse fields they do not
   define, so a call that set it could not succeed.
+- Breaking: with `MCP_READ_ONLY=true` the tools that write to Centreon are no
+  longer listed. A call to one fails with the MCP unknown-tool protocol error
+  (`unknown tool "centreon_host_delete"`) instead of returning a tool result
+  that says the call was refused, and the server instructions describe only
+  the read tools. With `MCP_READ_ONLY` unset or false every tool is listed as
+  before.
+- Breaking: read tool results use a new untrusted-data fence. After a
+  one-line note, the payload is one line of compact JSON between
+  `<untrusted-data source="centreon">` and `</untrusted-data>`, each on its
+  own line, instead of indented JSON between `<<<CENTREON_DATA_BEGIN>>>` and
+  `<<<CENTREON_DATA_END>>>`. A client that strips the fence must match the new
+  tags. A payload over 256 KiB is replaced inside the fence by
+  `{"truncated":true,"totalBytes":N,"prefix":"..."}`; request a smaller
+  `limit`.
+- Error messages the server writes itself (validation errors and classified
+  Centreon failures such as `centreon API error (HTTP 500)`) keep their plain
+  text. Argument errors from the MCP SDK, such as a wrong type or a missing
+  required argument, now arrive inside the untrusted-data fence.
+- The descriptions of the tools that overwrite, cancel or delete data say they
+  are destructive, and `centreon_user_filter_create` documents the fields of
+  each criterion.
+- Tool access policy and the untrusted-data fence come from
+  `github.com/tphakala/ruori` v0.1.1.
 
 ### Fixed
 
