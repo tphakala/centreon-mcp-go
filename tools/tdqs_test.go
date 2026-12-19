@@ -47,9 +47,9 @@ func checkNoDashes(tool *mcp.Tool) error {
 }
 
 // TestToolQuality_RegisteredTools lints every registered tool with mcptest. The
-// options pin the repo's conventions: no output schema (so no
-// structuredContent copy of fenced data), an explicit false DestructiveHint on
-// read tools, a title in the annotations, and the read/write description marker.
+// options pin the repo's conventions: no output schema, an explicit false
+// DestructiveHint on read tools, a title in the annotations, and the read/write
+// description marker.
 // A zero-value client is enough because registration only binds handlers;
 // listing never calls them.
 func TestToolQuality_RegisteredTools(t *testing.T) {
