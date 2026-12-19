@@ -22,6 +22,7 @@ import (
 	centreon "github.com/tphakala/centreon-go-client/v2"
 
 	"github.com/tphakala/centreon-mcp-go/v2/internal/redact"
+	"github.com/tphakala/ruori/mcptest"
 )
 
 // credentialProbeRoute is the fake-Centreon route checkCredentials and
@@ -2719,6 +2720,80 @@ func TestServerSource_EnvModeHonoursReadOnly(t *testing.T) {
 			if err != nil {
 				t.Fatalf("readOnly=false: call tool: %v (result %v)", err, res)
 			}
+		})
+	}
+}
+
+// hostDeleteIsHidden reports whether a call to centreon_host_delete over cs gets
+// the unknown-tool protocol error (the tool is hidden) rather than being served.
+func hostDeleteIsHidden(t *testing.T, cs *mcp.ClientSession) bool {
+	t.Helper()
+	_, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "centreon_host_delete", Arguments: map[string]any{"id": 1}})
+	return err != nil && strings.Contains(err.Error(), `unknown tool "centreon_host_delete"`)
+}
+
+// TestServerSource_GatewayModeHonoursReadOnly pins that a gateway session's
+// server is built with the configured read-only setting: a mutating tool is
+// hidden when MCP_READ_ONLY is set and served when it is not.
+func TestServerSource_GatewayModeHonoursReadOnly(t *testing.T) {
+	fakeMux := http.NewServeMux()
+	fakeMux.HandleFunc("POST /centreon/api/latest/login", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(t, w, map[string]any{"security": map[string]any{"token": "tok"}})
+	})
+	fakeMux.HandleFunc(credentialProbeRoute, func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(t, w, map[string]any{})
+	})
+	fake := httptest.NewServer(fakeMux)
+	t.Cleanup(fake.Close)
+
+	for _, readOnly := range []bool{true, false} {
+		t.Run(fmt.Sprintf("readOnly=%v", readOnly), func(t *testing.T) {
+			cfg := &Config{Transport: transportHTTP, AuthMode: authModeGateway, AllowHTTP: true, ReadOnly: readOnly}
+			src := serverSource(cfg, nil, "", NewTokenCache(tokenCacheTTL), slog.New(slog.DiscardHandler), nil)
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/mcp", http.NoBody)
+			r.Header.Set("X-Centreon-Host", fake.URL)
+			r.Header.Set("X-Centreon-Username", "alice")
+			r.Header.Set("X-Centreon-Password", "pw")
+			s := src(r)
+			if s == nil {
+				t.Fatal("gateway-mode source returned nil for a valid request")
+			}
+			cs := mcptest.Connect(t, s)
+			if got := hostDeleteIsHidden(t, cs); got != readOnly {
+				t.Errorf("readOnly=%v: centreon_host_delete hidden = %v", readOnly, got)
+			}
+		})
+	}
+}
+
+// TestRunStdio_HonoursReadOnly pins that runStdio builds its server with the
+// configured read-only setting: a mutating tool is hidden when MCP_READ_ONLY is
+// set and served when it is not.
+func TestRunStdio_HonoursReadOnly(t *testing.T) {
+	fakeMux := http.NewServeMux()
+	fakeMux.HandleFunc(credentialProbeRoute, func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(t, w, map[string]any{})
+	})
+	fake := httptest.NewServer(fakeMux)
+	defer fake.Close()
+
+	for _, readOnly := range []bool{true, false} {
+		t.Run(fmt.Sprintf("readOnly=%v", readOnly), func(t *testing.T) {
+			cfg := &Config{Host: fake.URL, Token: "tok-stdio", Transport: transportStdio, AllowHTTP: true, ReadOnly: readOnly}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			clientTransport, serverTransport := mcp.NewInMemoryTransports()
+			errCh := make(chan error, 1)
+			go func() { errCh <- runStdio(ctx, cfg, slog.New(slog.DiscardHandler), nil, serverTransport) }()
+			c := mcp.NewClient(&mcp.Implementation{Name: "read-only-stdio-test", Version: "0"}, nil)
+			cs := connectStdio(t, ctx, c, clientTransport, errCh)
+			if got := hostDeleteIsHidden(t, cs); got != readOnly {
+				t.Errorf("readOnly=%v: centreon_host_delete hidden = %v", readOnly, got)
+			}
+			_ = cs.Close()
+			cancel()
+			waitRunReturn(t, errCh, "runStdio", context.Canceled)
 		})
 	}
 }
