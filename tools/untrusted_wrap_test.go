@@ -10,6 +10,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	centreon "github.com/tphakala/centreon-go-client/v2"
+	"github.com/tphakala/ruori/fence"
 )
 
 // injectionText is a representative prompt-injection payload a hostile monitored
@@ -124,6 +125,32 @@ func TestJSONResult_ForgedClosingTagStaysInsideFence(t *testing.T) {
 	}
 	if got["output"] != hostile {
 		t.Errorf("payload does not decode back to the hostile string: %q", got["output"])
+	}
+}
+
+// TestJSONResult_OversizedPayloadIsTruncatedInsideFence pins the overflow shape
+// the server instructions describe: a payload over fence.DefaultMaxBytes stays a
+// valid four-line fence whose payload is a {"truncated":true,"totalBytes":N}
+// object within the bound, so the model sees the cut and can ask for less.
+func TestJSONResult_OversizedPayloadIsTruncatedInsideFence(t *testing.T) {
+	big := strings.Repeat("x", 2*fence.DefaultMaxBytes)
+	res, _ := jsonResult(map[string]string{"output": big})
+	if res.IsError {
+		t.Fatalf("unexpected error result: %.200s", textOf(t, res))
+	}
+	payload := unwrapUntrusted(t, textOf(t, res))
+	if len(payload) > fence.DefaultMaxBytes {
+		t.Errorf("payload is %d bytes, want at most %d", len(payload), fence.DefaultMaxBytes)
+	}
+	var marker struct {
+		Truncated  bool `json:"truncated"`
+		TotalBytes int  `json:"totalBytes"`
+	}
+	if err := json.Unmarshal([]byte(payload), &marker); err != nil {
+		t.Fatalf("payload is not a truncation marker: %v", err)
+	}
+	if !marker.Truncated || marker.TotalBytes <= 2*fence.DefaultMaxBytes {
+		t.Errorf("marker = %+v, want truncated with totalBytes above %d", marker, 2*fence.DefaultMaxBytes)
 	}
 }
 

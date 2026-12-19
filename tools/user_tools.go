@@ -139,12 +139,9 @@ func userFilterCreateHandler(client *centreon.Client, logger *slog.Logger) func(
 		logger.Info("centreon_user_filter_create", "name", in.Name)
 		// A struct conversion ignores tags, so a field added to the client type
 		// breaks the build here instead of being dropped silently.
-		var criteria []centreon.FilterCriteria
-		if in.Criteria != nil {
-			criteria = make([]centreon.FilterCriteria, len(in.Criteria))
-			for i, c := range in.Criteria {
-				criteria[i] = centreon.FilterCriteria(c)
-			}
+		criteria := make([]centreon.FilterCriteria, len(in.Criteria))
+		for i, c := range in.Criteria {
+			criteria[i] = centreon.FilterCriteria(c)
 		}
 		id, err := client.UserFilters.Create(ctx, centreon.CreateUserFilterRequest{
 			Name:     in.Name,

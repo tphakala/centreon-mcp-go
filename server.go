@@ -140,10 +140,15 @@ func buildServer(client *centreon.Client, logger *slog.Logger, displayHostName s
 // mode describes only the tools it exposes, and leaves out the safety sentence
 // because that names tools the mode hides.
 func instructionsFor(readOnly bool) string {
+	parts := []string{fullToolInstructions}
 	if readOnly {
-		return strings.Join([]string{readOnlyToolInstructions, dataTrustInstructions, tools.Fence().Instructions(), truncationInstructions}, " ")
+		parts = []string{readOnlyToolInstructions}
 	}
-	return strings.Join([]string{fullToolInstructions, dataTrustInstructions, tools.Fence().Instructions(), truncationInstructions, safetyInstructions}, " ")
+	parts = append(parts, dataTrustInstructions, tools.Fence().Instructions(), truncationInstructions)
+	if !readOnly {
+		parts = append(parts, safetyInstructions)
+	}
+	return strings.Join(parts, " ")
 }
 
 // noCrossHostRedirect is an http.Client CheckRedirect policy that refuses any
