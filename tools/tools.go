@@ -195,13 +195,14 @@ func successResult(logger *slog.Logger, toolName, format string, args ...any) (r
 	}, nil
 }
 
-// dataFence, or its unbounded copy detailFence, wraps each result that carries
-// Centreon data (listResult, jsonResult). Centreon responses carry free text
-// that originates outside the operator (plugin/check output, host and service
-// names and aliases, notes, acknowledgement and downtime comments, custom macro
-// values), which is attacker-controllable by a compromised monitored host. The fence tells the
-// model to treat the payload as data, not instructions, and escapes the payload
-// so the closing tag can only appear once, at the end. listResult uses it as is:
+// dataFence, or its copy detailFence with a larger bound, wraps each result
+// that carries Centreon data (listResult, jsonResult). Centreon responses carry
+// free text that originates outside the operator (plugin/check output, host and
+// service names and aliases, notes, acknowledgement and downtime comments,
+// custom macro values), which is attacker-controllable by a compromised
+// monitored host. The fence tells the model to treat the payload as data, not
+// instructions, and escapes the payload so the closing tag can only appear
+// once, at the end. listResult uses it as is:
 // a list page larger than fence.DefaultMaxBytes (256 KiB, kept on purpose: a
 // larger bound would let one call flood the model's context) is replaced inside
 // the fence by a {"truncated":true,"totalBytes":N,"prefix":"..."} object, so the
@@ -209,19 +210,25 @@ func successResult(logger *slog.Logger, toolName, format string, args ...any) (r
 // Instructions for the model-side contract.
 var dataFence = fence.MustNew("centreon", "")
 
-// detailFence is dataFence with no size bound, for jsonResult. Its results take
-// no limit (one object, counts, metrics, a status summary), so a truncated
-// result could not be recovered by asking again; it arrives whole instead. The
-// source is the same, so the server Instructions cover both fences (ruori
+// detailMaxBytes bounds a result that takes no limit at 1 MiB, four times the
+// list page bound (fence.DefaultMaxBytes, 256 KiB at ruori v0.1.1
+// fence/fence.go:48). Asking again cannot recover what a cut drops, so this
+// bound is set only to stop a hostile or runaway result from flooding the
+// model's context.
+const detailMaxBytes = 1 << 20
+
+// detailFence is dataFence with the larger detailMaxBytes bound, for jsonResult,
+// whose results take no limit (one object, counts, metrics, a status summary).
+// The source is the same, so the server Instructions cover both fences (ruori
 // v0.1.1 fence/fence.go:275-281 builds them from the source alone).
-var detailFence = dataFence.WithMaxBytes(0)
+var detailFence = dataFence.WithMaxBytes(detailMaxBytes)
 
 // Fence returns the bounded dataFence, for the server instructions and tests.
 // It is also the fence NewRegistrar gives the registrar for error results.
 func Fence() *fence.Fence { return dataFence }
 
-// jsonResult fences a result that takes no limit with detailFence, so it is
-// never truncated. See fencedResult.
+// jsonResult fences a result that takes no limit with detailFence, which cuts
+// only above detailMaxBytes. See fencedResult.
 func jsonResult(data any) (res *mcp.CallToolResult, anyVal any) {
 	return fencedResult(detailFence, data)
 }

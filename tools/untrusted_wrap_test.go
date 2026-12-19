@@ -184,11 +184,16 @@ func TestListResult_PageUnderBoundIsNotTruncated(t *testing.T) {
 	}
 }
 
-// TestJSONResult_OverBoundArrivesWhole pins that a result taking no limit is
-// never truncated: a model cannot recover a cut by asking again, so jsonResult
-// returns it whole even above the list page bound.
-func TestJSONResult_OverBoundArrivesWhole(t *testing.T) {
-	big := strings.Repeat("x", 2*documentedFenceBound)
+// documentedDetailBound is the bound README.md and CHANGELOG.md state for a
+// result that takes no limit (1 MiB). It is a literal, not detailMaxBytes.
+const documentedDetailBound = 1 << 20
+
+// TestJSONResult_UnderDetailBoundArrivesWhole pins that a result taking no
+// limit is not cut below the documented detail bound: a model cannot recover a
+// cut by asking again, so jsonResult returns a result just under 1 MiB (four
+// times the list page bound) whole. A bound below that fails this test.
+func TestJSONResult_UnderDetailBoundArrivesWhole(t *testing.T) {
+	big := strings.Repeat("x", documentedDetailBound-1024)
 	res, _ := jsonResult(map[string]string{"output": big})
 	if res.IsError {
 		t.Fatalf("unexpected error result: %.200s", textOf(t, res))
@@ -199,6 +204,32 @@ func TestJSONResult_OverBoundArrivesWhole(t *testing.T) {
 	}
 	if got["output"] != big {
 		t.Errorf("result over the bound was altered: got %d bytes, want %d", len(got["output"]), len(big))
+	}
+}
+
+// TestJSONResult_OverDetailBoundIsTruncatedInsideFence pins that a result
+// taking no limit is still bounded: above the documented detail bound it becomes
+// the truncation marker inside an intact fence, so a hostile or runaway result
+// cannot flood the model's context.
+func TestJSONResult_OverDetailBoundIsTruncatedInsideFence(t *testing.T) {
+	big := strings.Repeat("x", 2*documentedDetailBound)
+	res, _ := jsonResult(map[string]string{"output": big})
+	if res.IsError {
+		t.Fatalf("unexpected error result: %.200s", textOf(t, res))
+	}
+	payload := unwrapUntrusted(t, textOf(t, res))
+	if len(payload) > documentedDetailBound {
+		t.Errorf("payload is %d bytes, want at most %d", len(payload), documentedDetailBound)
+	}
+	var marker struct {
+		Truncated  bool `json:"truncated"`
+		TotalBytes int  `json:"totalBytes"`
+	}
+	if err := json.Unmarshal([]byte(payload), &marker); err != nil {
+		t.Fatalf("payload is not a truncation marker: %v", err)
+	}
+	if !marker.Truncated || marker.TotalBytes <= 2*documentedDetailBound {
+		t.Errorf("marker = %+v, want truncated with totalBytes above %d", marker, 2*documentedDetailBound)
 	}
 }
 
