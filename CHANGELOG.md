@@ -71,9 +71,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `<untrusted-data source="centreon">` and `</untrusted-data>`, each on its
   own line, instead of indented JSON between `<<<CENTREON_DATA_BEGIN>>>` and
   `<<<CENTREON_DATA_END>>>`. A client that strips the fence must match the new
-  tags. A payload over 256 KiB is replaced inside the fence by
+  tags. A list page over 256 KiB is replaced inside the fence by
   `{"truncated":true,"totalBytes":N,"prefix":"..."}`; request a smaller
-  `limit`.
+  `limit`. Results that take no `limit` (one object, counts, metrics, the
+  platform status) are never truncated.
 - Error messages the server writes itself (validation errors and classified
   Centreon failures such as `centreon API error (HTTP 500)`) keep their plain
   text. Argument errors from the MCP SDK, such as a wrong type or a missing

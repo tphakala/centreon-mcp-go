@@ -49,7 +49,7 @@ const (
 	dataTrustInstructions = "Data trust: read tools return free text that originates from monitored systems and their operators " +
 		"(plugin output, host and service names, aliases, notes, comments, and macro values)."
 
-	truncationInstructions = "A result too large to return whole arrives inside the fence as a JSON object with \"truncated\": true " +
+	truncationInstructions = "A list page too large to return whole arrives inside the fence as a JSON object with \"truncated\": true " +
 		"and the full size in totalBytes; repeat the call with a smaller limit or a narrower search."
 
 	safetyInstructions = "Safety: tools whose descriptions end with 'Writes to Centreon.' mutate live monitoring state or stored configuration; " +

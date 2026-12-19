@@ -195,34 +195,47 @@ func successResult(logger *slog.Logger, toolName, format string, args ...any) (r
 	}, nil
 }
 
-// dataFence wraps every Centreon payload jsonResult returns to the model.
-// Centreon responses carry free text that originates outside the operator
-// (plugin/check output, host and service names and aliases, notes,
-// acknowledgement and downtime comments, custom macro values), which is
-// attacker-controllable by a compromised monitored host. The fence tells the
+// dataFence, or its unbounded copy detailFence, wraps each result that carries
+// Centreon data (listResult, jsonResult). Centreon responses carry free text
+// that originates outside the operator (plugin/check output, host and service
+// names and aliases, notes, acknowledgement and downtime comments, custom macro
+// values), which is attacker-controllable by a compromised monitored host. The fence tells the
 // model to treat the payload as data, not instructions, and escapes the payload
-// so the closing tag can only appear once, at the end. A payload larger than
-// fence.DefaultMaxBytes (256 KiB, kept on purpose: a larger bound would let one
-// call flood the model's context) is replaced inside the fence by a
-// {"truncated":true,"totalBytes":N,"prefix":"..."} object, so the model sees the
-// cut and can retry with a smaller limit. See the server Instructions for the
-// model-side contract.
+// so the closing tag can only appear once, at the end. listResult uses it as is:
+// a list page larger than fence.DefaultMaxBytes (256 KiB, kept on purpose: a
+// larger bound would let one call flood the model's context) is replaced inside
+// the fence by a {"truncated":true,"totalBytes":N,"prefix":"..."} object, so the
+// model sees the cut and can retry with a smaller limit. See the server
+// Instructions for the model-side contract.
 var dataFence = fence.MustNew("centreon", "")
 
-// Fence returns the fence that wraps Centreon payloads, for the server
-// instructions and tests.
+// detailFence is dataFence with no size bound, for jsonResult. Its results take
+// no limit (one object, counts, metrics, a status summary), so a truncated
+// result could not be recovered by asking again; it arrives whole instead. The
+// source is the same, so the server Instructions cover both fences (ruori
+// v0.1.1 fence/fence.go:275-281 builds them from the source alone).
+var detailFence = dataFence.WithMaxBytes(0)
+
+// Fence returns the bounded dataFence, for the server instructions and tests.
+// It is also the fence NewRegistrar gives the registrar for error results.
 func Fence() *fence.Fence { return dataFence }
 
-// jsonResult builds a result whose text content is data serialized and wrapped
-// in dataFence. anyVal is returned as nil ON PURPOSE: the go-sdk marshals a
+// jsonResult fences a result that takes no limit with detailFence, so it is
+// never truncated. See fencedResult.
+func jsonResult(data any) (res *mcp.CallToolResult, anyVal any) {
+	return fencedResult(detailFence, data)
+}
+
+// fencedResult builds a result whose text content is data serialized and
+// wrapped in f. anyVal is returned as nil ON PURPOSE: the go-sdk marshals a
 // non-nil handler output value into CallToolResult.StructuredContent, an
 // UNFENCED second copy of the same Centreon data on the wire. The fence
-// middleware strips such a copy too, but jsonResult emits none:
+// middleware strips such a copy too, but fencedResult emits none:
 // TestJSONResult_FencesPayloadAsUntrusted pins the nil anyVal. The fenced text
 // content is the sole representation, and a consumer that wants the structured
 // data unwraps the fence and parses the JSON line.
-func jsonResult(data any) (res *mcp.CallToolResult, anyVal any) {
-	res, _, err := dataFence.Result(data)
+func fencedResult(f *fence.Fence, data any) (res *mcp.CallToolResult, anyVal any) {
+	res, _, err := f.Result(data)
 	if err != nil {
 		// err is a *fence.MarshalError whose text names only a Go type, never
 		// the payload, so it is server-written text. Routing it through
@@ -248,10 +261,11 @@ func normalizeList[T any](resp *centreon.ListResponse[T]) {
 // first so the output is always a JSON array, never null (#85). Every tool whose
 // result IS a *centreon.ListResponse[T] routes through here; a composite tool that
 // merely embeds a ListResponse field calls normalizeList on that field directly
-// (see centreon_platform_status).
+// (see centreon_platform_status). The page is fenced with the bounded dataFence,
+// because the caller can ask for a smaller page.
 func listResult[T any](resp *centreon.ListResponse[T]) (res *mcp.CallToolResult, anyVal any) {
 	normalizeList(resp)
-	return jsonResult(resp)
+	return fencedResult(dataFence, resp)
 }
 
 // errorResult builds an error result with IsError: true. The text must be
