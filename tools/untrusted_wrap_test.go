@@ -10,7 +10,6 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	centreon "github.com/tphakala/centreon-go-client/v2"
-	"github.com/tphakala/ruori/fence"
 )
 
 // injectionText is a representative prompt-injection payload a hostile monitored
@@ -129,18 +128,18 @@ func TestJSONResult_ForgedClosingTagStaysInsideFence(t *testing.T) {
 }
 
 // TestJSONResult_OversizedPayloadIsTruncatedInsideFence pins the overflow shape
-// the server instructions describe: a payload over fence.DefaultMaxBytes stays a
+// the server instructions describe: a payload over the documented bound stays a
 // valid four-line fence whose payload is a {"truncated":true,"totalBytes":N}
 // object within the bound, so the model sees the cut and can ask for less.
 func TestJSONResult_OversizedPayloadIsTruncatedInsideFence(t *testing.T) {
-	big := strings.Repeat("x", 2*fence.DefaultMaxBytes)
+	big := strings.Repeat("x", 2*documentedFenceBound)
 	res, _ := jsonResult(map[string]string{"output": big})
 	if res.IsError {
 		t.Fatalf("unexpected error result: %.200s", textOf(t, res))
 	}
 	payload := unwrapUntrusted(t, textOf(t, res))
-	if len(payload) > fence.DefaultMaxBytes {
-		t.Errorf("payload is %d bytes, want at most %d", len(payload), fence.DefaultMaxBytes)
+	if len(payload) > documentedFenceBound {
+		t.Errorf("payload is %d bytes, want at most %d", len(payload), documentedFenceBound)
 	}
 	var marker struct {
 		Truncated  bool `json:"truncated"`
@@ -149,8 +148,29 @@ func TestJSONResult_OversizedPayloadIsTruncatedInsideFence(t *testing.T) {
 	if err := json.Unmarshal([]byte(payload), &marker); err != nil {
 		t.Fatalf("payload is not a truncation marker: %v", err)
 	}
-	if !marker.Truncated || marker.TotalBytes <= 2*fence.DefaultMaxBytes {
-		t.Errorf("marker = %+v, want truncated with totalBytes above %d", marker, 2*fence.DefaultMaxBytes)
+	if !marker.Truncated || marker.TotalBytes <= 2*documentedFenceBound {
+		t.Errorf("marker = %+v, want truncated with totalBytes above %d", marker, 2*documentedFenceBound)
+	}
+}
+
+// documentedFenceBound is the payload bound README.md and CHANGELOG.md state
+// (256 KiB). It is a literal, not fence.DefaultMaxBytes. The oversize test sends
+// twice this value and the under-bound test half of it, so a bound below half or
+// above twice the documented value fails one of them.
+const documentedFenceBound = 256 << 10
+
+// TestJSONResult_PayloadUnderBoundIsNotTruncated pins the other side of the
+// bound: a payload at half the documented bound arrives whole, so a bound on
+// dataFence below that fails this test.
+func TestJSONResult_PayloadUnderBoundIsNotTruncated(t *testing.T) {
+	big := strings.Repeat("x", documentedFenceBound/2)
+	res, _ := jsonResult(map[string]string{"output": big})
+	var got map[string]string
+	if err := json.Unmarshal([]byte(unwrapUntrusted(t, textOf(t, res))), &got); err != nil {
+		t.Fatalf("payload is not the original object: %v", err)
+	}
+	if got["output"] != big {
+		t.Errorf("payload under the bound was altered: got %d bytes, want %d", len(got["output"]), len(big))
 	}
 }
 
@@ -266,10 +286,12 @@ func mustJSONString(s string) string {
 }
 
 // TestReadTool_EmitsNoUnfencedStructuredContent pins the completeness of the #80
-// fence over a real MCP session: a read tool must NOT populate the wire
+// fence over a real MCP session: a read tool's wire result must NOT populate the
 // structuredContent field, because the go-sdk marshals a non-nil handler output
 // into that field as an unfenced second copy of the same Centreon data, which a
 // client reading structuredContent would consume without ever seeing the fence.
+// The installed fence middleware strips such a copy, so this test checks the
+// served result, not that jsonResult returns a nil output.
 func TestReadTool_EmitsNoUnfencedStructuredContent(t *testing.T) {
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -292,7 +314,7 @@ func TestReadTool_EmitsNoUnfencedStructuredContent(t *testing.T) {
 		t.Fatalf("unexpected tool error: %s", textOf(t, res))
 	}
 	if res.StructuredContent != nil {
-		t.Errorf("read tool emitted structuredContent, an unfenced bypass of the #80 fence: %v", res.StructuredContent)
+		t.Errorf("read tool result carries structuredContent next to the fenced text: %v", res.StructuredContent)
 	}
 	// The Centreon data (including the injection string) reaches the client ONLY
 	// inside the fence.

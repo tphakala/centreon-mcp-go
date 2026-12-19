@@ -48,7 +48,8 @@ func TestJsonResult(t *testing.T) {
 	data := map[string]string{"key": "value"}
 	res, anyVal := jsonResult(data)
 	// anyVal must be nil: a non-nil handler output value would be marshaled by the
-	// go-sdk into an UNFENCED structuredContent copy, bypassing the fence (#80).
+	// go-sdk into an UNFENCED structuredContent copy (#80). The fence middleware
+	// strips such a copy from a served result, but jsonResult emits none.
 	if anyVal != nil {
 		t.Errorf("expected nil anyVal so no unfenced structuredContent is emitted, got %T", anyVal)
 	}

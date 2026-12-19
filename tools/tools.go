@@ -66,11 +66,11 @@ func RegisterAll(r *policy.Registrar, client *centreon.Client, logger *slog.Logg
 }
 
 // addTool registers t on r in access class c. It fixes the handler output type to
-// any, so no tool gets an output schema or a structuredContent copy of its
-// result; the fenced text content is the only representation. The class is
+// any, so no tool gets an output schema; jsonResult returns a nil output, so the
+// fenced text content is the only representation. The class is
 // explicit at each call site because update and delete tools carry identical
-// annotations (updateTool, deleteTool), and policy.AddTool panics when the class
-// and the annotations disagree.
+// annotations (updateTool, deleteTool), so the annotations cannot decide it.
+// policy.AddTool panics when the class contradicts the annotations (policy.Check).
 func addTool[In any](r *policy.Registrar, c policy.Class, t *mcp.Tool, h func(context.Context, *mcp.CallToolRequest, In) (*mcp.CallToolResult, any, error)) {
 	policy.AddTool[In, any](r, c, t, h)
 }
@@ -217,10 +217,10 @@ func Fence() *fence.Fence { return dataFence }
 // in dataFence. anyVal is returned as nil ON PURPOSE: the go-sdk marshals a
 // non-nil handler output value into CallToolResult.StructuredContent, an
 // UNFENCED second copy of the same Centreon data on the wire. The fence
-// middleware also strips such a copy, but we emit none: the fenced text content
-// is the sole representation, and a consumer that wants the structured data
-// unwraps the fence and parses the JSON line.
-// TestReadTool_EmitsNoUnfencedStructuredContent pins this.
+// middleware strips such a copy too, but jsonResult emits none:
+// TestJSONResult_FencesPayloadAsUntrusted pins the nil anyVal. The fenced text
+// content is the sole representation, and a consumer that wants the structured
+// data unwraps the fence and parses the JSON line.
 func jsonResult(data any) (res *mcp.CallToolResult, anyVal any) {
 	res, _, err := dataFence.Result(data)
 	if err != nil {
