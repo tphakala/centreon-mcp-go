@@ -187,12 +187,18 @@ func TestListResult_UnfittablePageFallsBackToMarker(t *testing.T) {
 // items in order, adds "omitted" with the number of items left off its end, and
 // stays one valid fence within the bound with no structured content. The 64
 // items of 8 KiB make a page of about 525 KB, so a bound raised to 1 MiB
-// (omitted 0) or a fall back to the marker (no result array) fails it.
+// (omitted 0), a fall back to the marker (no result array) or a cut that stops
+// more than one item short of the bound fails it.
 func TestListResult_OversizedPageDropsTailItems(t *testing.T) {
-	const n = 64
+	const (
+		n        = 64
+		itemSize = 8 << 10
+		// itemOverhead covers the index prefix, the quotes and the comma around one item.
+		itemOverhead = 16
+	)
 	items := make([]string, n)
 	for i := range items {
-		items[i] = fmt.Sprintf("%03d-", i) + strings.Repeat("x", 8<<10)
+		items[i] = fmt.Sprintf("%03d-", i) + strings.Repeat("x", itemSize)
 	}
 	meta := centreon.Meta{Page: 2, Limit: n, Total: 500}
 	res, anyVal := listResult(&centreon.ListResponse[string]{Result: items, Meta: meta})
@@ -216,6 +222,9 @@ func TestListResult_OversizedPageDropsTailItems(t *testing.T) {
 	}
 	if len(got.Result) == 0 {
 		t.Fatal("the page kept no item")
+	}
+	if len(payload) <= documentedFenceBound-(itemSize+itemOverhead) {
+		t.Errorf("payload is %d bytes, which leaves room for another item under %d", len(payload), documentedFenceBound)
 	}
 	if got.Omitted <= 0 {
 		t.Errorf("omitted = %d, want a positive count", got.Omitted)
