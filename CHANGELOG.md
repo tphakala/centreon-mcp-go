@@ -73,7 +73,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `<<<CENTREON_DATA_END>>>`. A client that strips the fence must match the new
   tags. A list page over 256 KiB keeps its `meta` and as many leading items as
   fit and adds `"omitted": N`, the number of items left off its end; request a
-  smaller `limit` or a narrower search to see them. A result that takes no
+  smaller `limit` or a narrower search to see them (page numbers count `limit`
+  items, so they shift when the `limit` changes). A result that takes no
   `limit` (one object, counts, metrics, the platform status) over 1 MiB, or a
   list page that cannot keep even its first item, is replaced inside the fence
   by `{"truncated":true,"totalBytes":N,"prefix":"..."}`.
