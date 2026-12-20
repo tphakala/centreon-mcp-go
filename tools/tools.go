@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"strings"
 
@@ -214,12 +215,13 @@ func successResult(logger *slog.Logger, toolName, format string, args ...any) (r
 // custom macro values), which is attacker-controllable by a compromised
 // monitored host. The fence tells the model to treat the payload as data, not
 // instructions, and escapes the payload so the closing tag can only appear
-// once, at the end. listResult uses it as is:
-// a list page larger than fence.DefaultMaxBytes (256 KiB, kept on purpose: a
-// larger bound would let one call flood the model's context) is replaced inside
-// the fence by a {"truncated":true,"totalBytes":N,"prefix":"..."} object, so the
-// model sees the cut and can retry with a smaller limit. See the server
-// Instructions for the model-side contract.
+// once, at the end. listResult uses it as is: it cuts a list page to
+// fence.DefaultMaxBytes (256 KiB, kept on purpose: a larger bound would let one
+// call flood the model's context) with fence.Fit, dropping the tail items and
+// reporting their count, so the model sees the cut and can retry with a smaller
+// limit. The {"truncated":true,"totalBytes":N,"prefix":"..."} marker remains for
+// detailFence results and for a list page that cannot keep even its first item.
+// See the server Instructions for the model-side contract.
 var dataFence = fence.MustNew("centreon", "")
 
 // detailMaxBytes bounds a result that takes no limit at 1 MiB, four times the
@@ -276,15 +278,57 @@ func normalizeList[T any](resp *centreon.ListResponse[T]) {
 	}
 }
 
+// listPage is the list page a list tool returns: the Centreon response and, when
+// the page was cut to fit, the number of items left off its end. Omitted is
+// omitted from the JSON when zero, so a page that fits is byte-identical to the
+// marshaled ListResponse.
+type listPage[T any] struct {
+	centreon.ListResponse[T]
+	Omitted int `json:"omitted,omitempty"`
+}
+
+// listBudget is the text budget listResult gives fence.Fit. It is left open on
+// purpose: the bound on a list page is the body limit of dataFence
+// (fence.DefaultMaxBytes, 256 KiB), which Fit checks on every candidate (ruori
+// v0.2.0 fence/fit.go:28-29, :131-135), so Fit cuts at the same size at which a
+// whole page becomes the truncation marker.
+const listBudget = math.MaxInt
+
 // listResult serializes a paginated list response, normalizing a nil Result slice
 // first so the output is always a JSON array, never null (#85). Every tool whose
 // result IS a *centreon.ListResponse[T] routes through here; a composite tool that
 // merely embeds a ListResponse field calls normalizeList on that field directly
 // (see centreon_platform_status). The page is fenced with the bounded dataFence,
 // because the caller can ask for a smaller page.
+//
+// fence.Fit keeps the longest prefix of the items whose body fits the limit of
+// dataFence and the page records the rest in "omitted". Fit returns text that is
+// already fenced (ruori v0.2.0 fence/fit.go:31-32), so it goes into the result as
+// it is, not through Fence.Result, and anyVal is nil as in fencedResult. A page
+// that cannot keep even its first item, or whose meta alone is over the limit,
+// falls back to the truncation marker, so the model still sees a prefix of it.
 func listResult[T any](resp *centreon.ListResponse[T]) (res *mcp.CallToolResult, anyVal any) {
 	normalizeList(resp)
-	return fencedResult(dataFence, resp)
+	if resp == nil {
+		return fencedResult(dataFence, resp)
+	}
+	// build must return an equal value for an equal prefix, and its size must not
+	// shrink as the prefix grows over the searched range (ruori v0.2.0
+	// fence/fit.go:38-40, :155-160): the "omitted" key stays present for every
+	// prefix but the whole page, which Fit probes first.
+	text, omitted, err := fence.Fit(dataFence, listBudget, resp.Result, func(prefix []T) any {
+		return listPage[T]{
+			ListResponse: centreon.ListResponse[T]{Result: prefix, Meta: resp.Meta},
+			Omitted:      len(resp.Result) - len(prefix),
+		}
+	})
+	switch {
+	case errors.Is(err, fence.ErrOverBudget), err == nil && omitted > 0 && omitted == len(resp.Result):
+		return fencedResult(dataFence, resp)
+	case err != nil:
+		return errorResult("%v", err)
+	}
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil
 }
 
 // errorResult builds an error result with IsError: true. The text must be
