@@ -80,7 +80,6 @@ func platformStatusHandlerFn(
 	host string,
 ) func(ctx context.Context, req *mcp.CallToolRequest, in struct{}) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_platform_status")
 		logger.Debug("centreon_platform_status")
 
 		var (

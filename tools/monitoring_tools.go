@@ -89,7 +89,6 @@ func RegisterMonitoringTools(s *policy.Registrar, client *centreon.Client, logge
 
 func monitoringHostListHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in MonitoringListInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in MonitoringListInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_monitoring_host_list")
 		logger.Debug("centreon_monitoring_host_list", "page", in.Page, "limit", in.Limit)
 		opts := buildMonitoringListOptions(in)
 		resp, err := client.MonitoringHosts.List(ctx, opts...)
@@ -107,7 +106,6 @@ func monitoringHostListHandler(client *centreon.Client, logger *slog.Logger) fun
 
 func monitoringHostGetHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_monitoring_host_get")
 		logger.Debug("centreon_monitoring_host_get", "id", in.ID)
 		host, err := client.MonitoringHosts.Get(ctx, in.ID)
 		if err != nil {
@@ -123,7 +121,6 @@ func monitoringHostGetHandler(client *centreon.Client, logger *slog.Logger) func
 
 func monitoringHostServicesHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in MonitoringHostIDListInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in MonitoringHostIDListInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_monitoring_host_services")
 		logger.Debug("centreon_monitoring_host_services", "hostID", in.HostID, "page", in.Page, "limit", in.Limit)
 		listIn := MonitoringListInput{Page: in.Page, Limit: in.Limit}
 		opts := buildMonitoringListOptions(listIn)
@@ -141,7 +138,6 @@ func monitoringHostServicesHandler(client *centreon.Client, logger *slog.Logger)
 
 func monitoringHostTimelineHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in MonitoringHostIDListInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in MonitoringHostIDListInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_monitoring_host_timeline")
 		logger.Debug("centreon_monitoring_host_timeline", "hostID", in.HostID, "page", in.Page, "limit", in.Limit)
 		listIn := MonitoringListInput{Page: in.Page, Limit: in.Limit}
 		opts := buildMonitoringListOptions(listIn)
@@ -159,7 +155,6 @@ func monitoringHostTimelineHandler(client *centreon.Client, logger *slog.Logger)
 
 func monitoringHostStatusCountsHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in struct{}) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_monitoring_host_status_counts")
 		logger.Debug("centreon_monitoring_host_status_counts")
 		counts, err := client.MonitoringHosts.StatusCounts(ctx)
 		if err != nil {
@@ -175,7 +170,6 @@ func monitoringHostStatusCountsHandler(client *centreon.Client, logger *slog.Log
 
 func monitoringServiceListHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in MonitoringListInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in MonitoringListInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_monitoring_service_list")
 		logger.Debug("centreon_monitoring_service_list", "page", in.Page, "limit", in.Limit)
 		opts := buildMonitoringListOptions(in)
 		resp, err := client.MonitoringServices.List(ctx, opts...)
@@ -193,7 +187,6 @@ func monitoringServiceListHandler(client *centreon.Client, logger *slog.Logger) 
 
 func monitoringServiceStatusCountsHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in struct{}) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_monitoring_service_status_counts")
 		logger.Debug("centreon_monitoring_service_status_counts")
 		counts, err := client.MonitoringServices.StatusCounts(ctx)
 		if err != nil {
@@ -209,7 +202,6 @@ func monitoringServiceStatusCountsHandler(client *centreon.Client, logger *slog.
 
 func monitoringServiceMetricsHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in HostServiceInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in HostServiceInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_monitoring_service_metrics")
 		logger.Debug("centreon_monitoring_service_metrics", "hostID", in.HostID, "serviceID", in.ServiceID)
 		metrics, err := client.MonitoringServices.Metrics(ctx, in.HostID, in.ServiceID)
 		if err != nil {
@@ -230,7 +222,6 @@ func monitoringServiceMetricsHandler(client *centreon.Client, logger *slog.Logge
 
 func monitoringServiceTimelineHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in MonitoringHostServiceListInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in MonitoringHostServiceListInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_monitoring_service_timeline")
 		logger.Debug("centreon_monitoring_service_timeline", "hostID", in.HostID, "serviceID", in.ServiceID, "page", in.Page, "limit", in.Limit)
 		opts := buildMonitoringListOptions(MonitoringListInput{Page: in.Page, Limit: in.Limit})
 		resp, err := client.MonitoringServices.Timeline(ctx, in.HostID, in.ServiceID, opts...)
@@ -422,7 +413,6 @@ func appendResourceSort(opts []centreon.ListOption, sortBy, sortOrder string) ([
 
 func monitoringResourceListHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in MonitoringResourceListInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in MonitoringResourceListInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_monitoring_resource_list")
 		logger.Debug("centreon_monitoring_resource_list", "page", in.Page, "limit", in.Limit, "search", in.Search, "hostName", in.HostName, "monitoringServer", in.MonitoringServer, "sortBy", in.SortBy, "sortOrder", in.SortOrder)
 		opts, err := buildMonitoringResourceListOptions(&in)
 		if err != nil {
@@ -445,7 +435,6 @@ func monitoringResourceListHandler(client *centreon.Client, logger *slog.Logger)
 
 func monitoringResourceHostGetHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_monitoring_resource_host_get")
 		logger.Debug("centreon_monitoring_resource_host_get", "id", in.ID)
 		host, err := client.Monitoring.GetHost(ctx, in.ID)
 		if err != nil {
@@ -461,7 +450,6 @@ func monitoringResourceHostGetHandler(client *centreon.Client, logger *slog.Logg
 
 func monitoringResourceServiceGetHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in HostServiceInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in HostServiceInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_monitoring_resource_service_get")
 		logger.Debug("centreon_monitoring_resource_service_get", "hostID", in.HostID, "serviceID", in.ServiceID)
 		svc, err := client.Monitoring.GetService(ctx, in.HostID, in.ServiceID)
 		if err != nil {

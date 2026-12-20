@@ -27,7 +27,8 @@ const (
 // selects policy.AccessRead: the tools that write to Centreon are then hidden
 // (not listed, not callable). Otherwise the access level is policy.AccessFull.
 // The handlers close over client, so a server that serves a different client
-// needs its own registrar.
+// needs its own registrar. The registrar names the called tool in each call's
+// context (toolNameHook), so the client's log records carry it.
 func NewRegistrar(client *centreon.Client, logger *slog.Logger, host string, readOnly bool) *policy.Registrar {
 	access := policy.AccessFull
 	if readOnly {
@@ -40,6 +41,7 @@ func NewRegistrar(client *centreon.Client, logger *slog.Logger, host string, rea
 	if err != nil {
 		panic(err)
 	}
+	r.Use(toolNameHook)
 	RegisterAll(r, client, logger, host)
 	if err := r.Finish(); err != nil {
 		panic(err)
@@ -47,7 +49,17 @@ func NewRegistrar(client *centreon.Client, logger *slog.Logger, host string, rea
 	return r
 }
 
-// RegisterAll registers all Centreon tools on r. See NewRegistrar for host.
+// toolNameHook names the called tool in the context, so the Centreon client adds
+// it as the tool attribute of every log record for the call
+// (centreon-go-client v2.6.0 client.go:246-253, :504-535). The hook must pass
+// next a context derived from its own (ruori v0.2.0 policy/hook.go:33, :80-83).
+func toolNameHook(ctx context.Context, req *mcp.CallToolRequest, info policy.CallInfo, next mcp.ToolHandler) (*mcp.CallToolResult, error) {
+	return next(centreon.WithToolName(ctx, info.Name), req)
+}
+
+// RegisterAll registers all Centreon tools on r. See NewRegistrar for host. The
+// tool name in the client's log records comes from the hook NewRegistrar adds, so
+// a registrar built another way logs client calls without a tool name.
 func RegisterAll(r *policy.Registrar, client *centreon.Client, logger *slog.Logger, host string) {
 	if logger == nil {
 		logger = slog.Default()
@@ -381,7 +393,6 @@ func commonListHandler[T any](
 	in ListInput,
 	requester ListRequester[T],
 ) (*mcp.CallToolResult, any, error) {
-	ctx = centreon.WithToolName(ctx, toolName)
 	logger.Debug(toolName, "page", in.Page, "limit", in.Limit, "search", in.Search)
 
 	opts := buildListOptions(in)
