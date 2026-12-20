@@ -51,10 +51,10 @@ const (
 
 	truncationInstructions = "A list page too large to return whole keeps its meta and its first items and adds \"omitted\": N, " +
 		"the number of items left off its end; to see them, repeat the call with a smaller limit or a narrower search " +
-		"(page numbers count limit items, so they shift with a smaller limit). " +
+		"(page numbers count limit items, so with a smaller limit request the page that covers the omitted items). " +
 		"Any other result too large to return whole, including a list page that cannot keep even its first item, " +
 		"arrives inside the fence as a JSON object with \"truncated\": true and the full size in totalBytes; " +
-		"for a list, repeat the call with a smaller limit or a narrower search."
+		"for a list page that cannot keep even its first item, repeat the call with a narrower search."
 
 	safetyInstructions = "Safety: tools whose descriptions end with 'Writes to Centreon.' mutate live monitoring state or stored configuration; " +
 		"centreon_poller_apply_all reloads poller configuration platform-wide, and centreon_resource_submit and centreon_resource_check overwrite or force-refresh a resource's live status; " +

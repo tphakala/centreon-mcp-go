@@ -142,11 +142,10 @@ func TestJSONResult_ForgedClosingTagStaysInsideFence(t *testing.T) {
 // TestListResult_UnfittablePageFallsBackToMarker pins the fallback for a list
 // page that fence.Fit cannot cut to size: a page whose first item is over the
 // bound, or whose meta alone is. An empty page with an omitted count would give
-// the model nothing to see and no way forward, since asking for a smaller limit
-// returns the same item, so listResult returns the truncation marker the server
-// instructions describe: a valid four-line fence whose payload is a
-// {"truncated":true,"totalBytes":N} object within the bound, so the model sees
-// a prefix and can ask for less.
+// the model nothing to see and nothing to act on, so listResult returns the
+// truncation marker the server instructions describe: a valid four-line fence
+// whose payload is a {"truncated":true,"totalBytes":N} object within the bound,
+// so the model sees a prefix and can ask for less.
 func TestListResult_UnfittablePageFallsBackToMarker(t *testing.T) {
 	big := strings.Repeat("x", 2*documentedFenceBound)
 	tests := []struct {
