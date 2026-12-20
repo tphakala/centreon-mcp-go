@@ -83,17 +83,17 @@ func readOnlyTool(title string) *mcp.ToolAnnotations {
 
 // createTool annotates a tool that additively creates a record or submits an additive action.
 func createTool(title string) *mcp.ToolAnnotations {
-	return &mcp.ToolAnnotations{Title: title, DestructiveHint: new(false), IdempotentHint: false, OpenWorldHint: new(true)}
+	return policy.AnnotateCreate(title)
 }
 
 // updateTool annotates a tool that overwrites an existing record or applies configuration changes.
 func updateTool(title string) *mcp.ToolAnnotations {
-	return &mcp.ToolAnnotations{Title: title, DestructiveHint: new(true), IdempotentHint: true, OpenWorldHint: new(true)}
+	return policy.AnnotateUpdate(title)
 }
 
 // deleteTool annotates a tool that deletes a record or cancels a scheduled action.
 func deleteTool(title string) *mcp.ToolAnnotations {
-	return &mcp.ToolAnnotations{Title: title, DestructiveHint: new(true), IdempotentHint: true, OpenWorldHint: new(true)}
+	return policy.AnnotateDelete(title)
 }
 
 // forceCheckTool annotates a tool that forces the monitoring engine to run an
@@ -103,7 +103,7 @@ func deleteTool(title string) *mcp.ToolAnnotations {
 // It carries no ReadOnlyHint, so it is registered as a policy.Write tool and
 // read-only mode hides it.
 func forceCheckTool(title string) *mcp.ToolAnnotations {
-	return &mcp.ToolAnnotations{Title: title, DestructiveHint: new(true), IdempotentHint: false, OpenWorldHint: new(true)}
+	return policy.AnnotateNonIdempotentUpdate(title)
 }
 
 // ListInput is the common input for list tools.
