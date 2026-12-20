@@ -211,8 +211,8 @@ func successResult(logger *slog.Logger, toolName, format string, args ...any) (r
 var dataFence = fence.MustNew("centreon", "")
 
 // detailMaxBytes bounds a result that takes no limit at 1 MiB, four times the
-// list page bound (fence.DefaultMaxBytes, 256 KiB at ruori v0.1.1
-// fence/fence.go:48). Asking again cannot recover what a cut drops, so this
+// list page bound (fence.DefaultMaxBytes, 256 KiB at ruori v0.2.0
+// fence/fence.go:57). Asking again cannot recover what a cut drops, so this
 // bound is set only to stop a hostile or runaway result from flooding the
 // model's context.
 const detailMaxBytes = 1 << 20
@@ -220,7 +220,7 @@ const detailMaxBytes = 1 << 20
 // detailFence is dataFence with the larger detailMaxBytes bound, for jsonResult,
 // whose results take no limit (one object, counts, metrics, a status summary).
 // The source is the same, so the server Instructions cover both fences (ruori
-// v0.1.1 fence/fence.go:275-281 builds them from the source alone).
+// v0.2.0 fence/fence.go:307-313 builds them from the source alone).
 var detailFence = dataFence.WithMaxBytes(detailMaxBytes)
 
 // Fence returns the bounded dataFence, for the server instructions and tests.

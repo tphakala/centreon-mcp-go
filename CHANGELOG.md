@@ -83,7 +83,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are destructive, and `centreon_user_filter_create` documents the fields of
   each criterion.
 - Tool access policy and the untrusted-data fence come from
-  `github.com/tphakala/ruori` v0.1.1.
+  `github.com/tphakala/ruori` v0.2.0.
 
 ### Fixed
 
