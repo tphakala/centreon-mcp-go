@@ -237,7 +237,6 @@ func serviceGetHandlerFn(
 	logger *slog.Logger,
 ) func(ctx context.Context, req *mcp.CallToolRequest, in ServiceGetInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in ServiceGetInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_service_get")
 		logger.Debug("centreon_service_get", "id", in.ID, "includeInherited", in.IncludeInherited)
 		detail, err := getDetail(ctx, in.ID)
 		if err != nil {
@@ -293,7 +292,6 @@ func serviceGetHandler(client *centreon.Client, logger *slog.Logger) func(ctx co
 
 func serviceCreateHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in CreateServiceInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in CreateServiceInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_service_create")
 		logger.Info("centreon_service_create", "name", in.Name, "hostID", in.HostID)
 		macros := make([]centreon.Macro, 0, len(in.Macros))
 		for _, m := range in.Macros {
@@ -352,7 +350,6 @@ func serviceUpdateHandlerFn(
 	logger *slog.Logger,
 ) func(ctx context.Context, req *mcp.CallToolRequest, in UpdateServiceInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in UpdateServiceInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_service_update")
 		logger.Info("centreon_service_update", "id", in.ID, "setMacros", len(in.SetMacros), "removeMacros", len(in.RemoveMacros))
 		if in.ServiceTemplateID != nil && *in.ServiceTemplateID <= 0 {
 			logger.Error("failed: centreon_service_update", "error", "non-positive serviceTemplateID", "id", in.ID)
@@ -395,7 +392,6 @@ func serviceUpdateHandler(client *centreon.Client, logger *slog.Logger) func(ctx
 
 func serviceDeleteHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_service_delete")
 		logger.Info("centreon_service_delete", "id", in.ID)
 		if err := client.Services.Delete(ctx, in.ID); err != nil {
 			reason := redact.Reason(err)
@@ -416,7 +412,6 @@ func serviceGroupListHandler(client *centreon.Client, logger *slog.Logger) func(
 
 func serviceGroupCreateHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in CreateServiceGroupInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in CreateServiceGroupInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_service_group_create")
 		logger.Info("centreon_service_group_create", "name", in.Name)
 		id, err := client.ServiceGroups.Create(ctx, centreon.CreateServiceGroupRequest{
 			Name:  in.Name,
@@ -435,7 +430,6 @@ func serviceGroupCreateHandler(client *centreon.Client, logger *slog.Logger) fun
 
 func serviceGroupDeleteHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_service_group_delete")
 		logger.Info("centreon_service_group_delete", "id", in.ID)
 		if err := client.ServiceGroups.Delete(ctx, in.ID); err != nil {
 			reason := redact.Reason(err)
@@ -456,7 +450,6 @@ func serviceCategoryListHandler(client *centreon.Client, logger *slog.Logger) fu
 
 func serviceCategoryCreateHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in CreateServiceCategoryInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in CreateServiceCategoryInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_service_category_create")
 		logger.Info("centreon_service_category_create", "name", in.Name)
 		id, err := client.ServiceCategories.Create(ctx, centreon.CreateServiceCategoryRequest{
 			Name:  in.Name,
@@ -475,7 +468,6 @@ func serviceCategoryCreateHandler(client *centreon.Client, logger *slog.Logger) 
 
 func serviceCategoryDeleteHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_service_category_delete")
 		logger.Info("centreon_service_category_delete", "id", in.ID)
 		if err := client.ServiceCategories.Delete(ctx, in.ID); err != nil {
 			reason := redact.Reason(err)
@@ -499,7 +491,6 @@ func serviceSeverityCreateHandlerFn(
 	logger *slog.Logger,
 ) func(ctx context.Context, req *mcp.CallToolRequest, in CreateServiceSeverityInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in CreateServiceSeverityInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_service_severity_create")
 		logger.Info("centreon_service_severity_create", "name", in.Name)
 		id, err := fn(ctx, centreon.CreateServiceSeverityRequest{
 			Name:   in.Name,
@@ -527,7 +518,6 @@ func serviceSeverityUpdateHandlerFn(
 	logger *slog.Logger,
 ) func(ctx context.Context, req *mcp.CallToolRequest, in UpdateServiceSeverityInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in UpdateServiceSeverityInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_service_severity_update")
 		logger.Info("centreon_service_severity_update", "id", in.ID)
 		if err := fn(ctx, in.ID, centreon.UpdateServiceSeverityRequest{
 			Name:   in.Name,
@@ -554,7 +544,6 @@ func serviceSeverityDeleteHandlerFn(
 	logger *slog.Logger,
 ) func(ctx context.Context, req *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_service_severity_delete")
 		logger.Info("centreon_service_severity_delete", "id", in.ID)
 		if err := fn(ctx, in.ID); err != nil {
 			reason := redact.Reason(err)
@@ -585,7 +574,6 @@ func serviceTemplateGetHandlerFn(
 	logger *slog.Logger,
 ) func(ctx context.Context, req *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_service_template_get")
 		logger.Debug("centreon_service_template_get", "id", in.ID)
 		detail, err := getDetail(ctx, in.ID)
 		if err != nil {
@@ -643,7 +631,6 @@ func serviceTemplateCreateHandlerFn(
 	logger *slog.Logger,
 ) func(ctx context.Context, req *mcp.CallToolRequest, in CreateServiceTemplateInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in CreateServiceTemplateInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_service_template_create")
 		logger.Info("centreon_service_template_create", "name", in.Name)
 		err := validateTemplateNames(&in.Name, &in.Alias)
 		if err == nil && in.ServiceTemplateID < 0 {
@@ -728,7 +715,6 @@ func serviceTemplateUpdateHandlerFn(
 	logger *slog.Logger,
 ) func(ctx context.Context, req *mcp.CallToolRequest, in UpdateServiceTemplateInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in UpdateServiceTemplateInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_service_template_update")
 		logger.Info("centreon_service_template_update", "id", in.ID, "setMacros", len(in.SetMacros), "removeMacros", len(in.RemoveMacros))
 		err := validateTemplateNames(in.Name, in.Alias)
 		if err == nil && in.ServiceTemplateID != nil && *in.ServiceTemplateID <= 0 {
@@ -787,7 +773,6 @@ func serviceTemplateDeleteHandlerFn(
 	logger *slog.Logger,
 ) func(ctx context.Context, req *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_service_template_delete")
 		logger.Info("centreon_service_template_delete", "id", in.ID)
 		if err := fn(ctx, in.ID); err != nil {
 			reason := redact.Reason(err)

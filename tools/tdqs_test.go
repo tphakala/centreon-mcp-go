@@ -3,6 +3,7 @@ package tools
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -72,4 +73,20 @@ func TestToolQuality_RegisteredTools(t *testing.T) {
 	) {
 		t.Error(f)
 	}
+}
+
+// TestToolGolden_FullAccess pins the whole tool surface a full-access server
+// lists: names, titles, descriptions, annotations and input schemas, with no
+// output schemas. The lint above checks rules; this test fails on any change to
+// what a client sees, so a refactor of the registration helpers has to leave
+// the golden file untouched. After an intended change, refresh it with
+// MCPTEST_UPDATE_GOLDEN=1 go test ./tools -run TestToolGolden_FullAccess and
+// review the diff like code.
+func TestToolGolden_FullAccess(t *testing.T) {
+	r := NewRegistrar(&centreon.Client{}, nil, "https://golden.example.com", false)
+	registered, err := r.Tools(t.Context())
+	if err != nil {
+		t.Fatalf("listing tools: %v", err)
+	}
+	mcptest.AssertGolden(t, registered, filepath.Join("testdata", "tools.golden.json"))
 }

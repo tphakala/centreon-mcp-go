@@ -276,7 +276,6 @@ func hostGetHandlerFn(
 	logger *slog.Logger,
 ) func(ctx context.Context, req *mcp.CallToolRequest, in HostGetInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in HostGetInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_host_get")
 		logger.Debug("centreon_host_get", "id", in.ID, "includeInherited", in.IncludeInherited)
 
 		detail, err := getDetail(ctx, in.ID)
@@ -354,7 +353,6 @@ func hostGetHandler(client *centreon.Client, logger *slog.Logger) func(ctx conte
 
 func hostCreateHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in CreateHostInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in CreateHostInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_host_create")
 		logger.Info("centreon_host_create", "name", in.Name, "address", in.Address)
 		macros := make([]centreon.Macro, 0, len(in.Macros))
 		for _, m := range in.Macros {
@@ -425,7 +423,6 @@ func hostUpdateHandlerFn(
 	logger *slog.Logger,
 ) func(ctx context.Context, req *mcp.CallToolRequest, in UpdateHostInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in UpdateHostInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_host_update")
 		logger.Info("centreon_host_update", "id", in.ID, "setMacros", len(in.SetMacros), "removeMacros", len(in.RemoveMacros))
 		req := buildUpdateHostRequest(&in)
 		edit := macroEditCall{tool: "centreon_host_update", kind: "host", id: in.ID, routeMsg: hostUpdateRouteMsg, set: in.SetMacros, remove: in.RemoveMacros}
@@ -463,7 +460,6 @@ func hostUpdateHandler(client *centreon.Client, logger *slog.Logger) func(ctx co
 
 func hostDeleteHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_host_delete")
 		logger.Info("centreon_host_delete", "id", in.ID)
 		if err := client.Hosts.Delete(ctx, in.ID); err != nil {
 			reason := redact.Reason(err)
@@ -484,7 +480,6 @@ func hostGroupListHandler(client *centreon.Client, logger *slog.Logger) func(ctx
 
 func hostGroupGetHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_host_group_get")
 		logger.Debug("centreon_host_group_get", "id", in.ID)
 		hg, err := client.HostGroups.Get(ctx, in.ID)
 		if err != nil {
@@ -500,7 +495,6 @@ func hostGroupGetHandler(client *centreon.Client, logger *slog.Logger) func(ctx 
 
 func hostGroupCreateHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in CreateHostGroupInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in CreateHostGroupInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_host_group_create")
 		logger.Info("centreon_host_group_create", "name", in.Name)
 		id, err := client.HostGroups.Create(ctx, centreon.CreateHostGroupRequest{
 			Name:  in.Name,
@@ -519,7 +513,6 @@ func hostGroupCreateHandler(client *centreon.Client, logger *slog.Logger) func(c
 
 func hostGroupUpdateHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in UpdateHostGroupInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in UpdateHostGroupInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_host_group_update")
 		logger.Info("centreon_host_group_update", "id", in.ID)
 		if err := client.HostGroups.Update(ctx, in.ID, centreon.UpdateHostGroupRequest{
 			Name:  in.Name,
@@ -537,7 +530,6 @@ func hostGroupUpdateHandler(client *centreon.Client, logger *slog.Logger) func(c
 
 func hostGroupDeleteHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_host_group_delete")
 		logger.Info("centreon_host_group_delete", "id", in.ID)
 		if err := client.HostGroups.Delete(ctx, in.ID); err != nil {
 			reason := redact.Reason(err)
@@ -561,7 +553,6 @@ func hostCategoryGetHandlerFn(
 	logger *slog.Logger,
 ) func(ctx context.Context, req *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_host_category_get")
 		logger.Debug("centreon_host_category_get", "id", in.ID)
 		cat, err := fn(ctx, in.ID)
 		if err != nil {
@@ -584,7 +575,6 @@ func hostCategoryCreateHandlerFn(
 	logger *slog.Logger,
 ) func(ctx context.Context, req *mcp.CallToolRequest, in CreateHostCategoryInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in CreateHostCategoryInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_host_category_create")
 		logger.Info("centreon_host_category_create", "name", in.Name)
 		id, err := fn(ctx, centreon.CreateHostCategoryRequest{
 			Name:  in.Name,
@@ -610,7 +600,6 @@ func hostCategoryUpdateHandlerFn(
 	logger *slog.Logger,
 ) func(ctx context.Context, req *mcp.CallToolRequest, in UpdateHostCategoryInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in UpdateHostCategoryInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_host_category_update")
 		logger.Info("centreon_host_category_update", "id", in.ID)
 		if err := fn(ctx, in.ID, centreon.UpdateHostCategoryRequest{
 			Name:  in.Name,
@@ -635,7 +624,6 @@ func hostCategoryDeleteHandlerFn(
 	logger *slog.Logger,
 ) func(ctx context.Context, req *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_host_category_delete")
 		logger.Info("centreon_host_category_delete", "id", in.ID)
 		if err := fn(ctx, in.ID); err != nil {
 			reason := redact.Reason(err)
@@ -657,7 +645,6 @@ func hostSeverityGetHandlerFn(
 	logger *slog.Logger,
 ) func(ctx context.Context, req *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_host_severity_get")
 		logger.Debug("centreon_host_severity_get", "id", in.ID)
 		sev, err := fn(ctx, in.ID)
 		if err != nil {
@@ -680,7 +667,6 @@ func hostSeverityCreateHandlerFn(
 	logger *slog.Logger,
 ) func(ctx context.Context, req *mcp.CallToolRequest, in CreateHostSeverityInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in CreateHostSeverityInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_host_severity_create")
 		logger.Info("centreon_host_severity_create", "name", in.Name)
 		id, err := fn(ctx, centreon.CreateHostSeverityRequest{
 			Name:   in.Name,
@@ -708,7 +694,6 @@ func hostSeverityUpdateHandlerFn(
 	logger *slog.Logger,
 ) func(ctx context.Context, req *mcp.CallToolRequest, in UpdateHostSeverityInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in UpdateHostSeverityInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_host_severity_update")
 		logger.Info("centreon_host_severity_update", "id", in.ID)
 		if err := fn(ctx, in.ID, centreon.UpdateHostSeverityRequest{
 			Name:   in.Name,
@@ -735,7 +720,6 @@ func hostSeverityDeleteHandlerFn(
 	logger *slog.Logger,
 ) func(ctx context.Context, req *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_host_severity_delete")
 		logger.Info("centreon_host_severity_delete", "id", in.ID)
 		if err := fn(ctx, in.ID); err != nil {
 			reason := redact.Reason(err)
@@ -772,7 +756,6 @@ func hostTemplateGetHandlerFn(
 	logger *slog.Logger,
 ) func(ctx context.Context, req *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_host_template_get")
 		logger.Debug("centreon_host_template_get", "id", in.ID)
 		detail, err := getDetail(ctx, in.ID)
 		if err != nil {
@@ -827,7 +810,6 @@ func hostTemplateCreateHandlerFn(
 	logger *slog.Logger,
 ) func(ctx context.Context, req *mcp.CallToolRequest, in CreateHostTemplateInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in CreateHostTemplateInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_host_template_create")
 		logger.Info("centreon_host_template_create", "name", in.Name)
 		if err := validateTemplateNames(&in.Name, &in.Alias); err != nil {
 			logger.Error("failed: centreon_host_template_create", "error", err.Error(), "name", in.Name)
@@ -906,7 +888,6 @@ func hostTemplateUpdateHandlerFn(
 	logger *slog.Logger,
 ) func(ctx context.Context, req *mcp.CallToolRequest, in UpdateHostTemplateInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in UpdateHostTemplateInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_host_template_update")
 		logger.Info("centreon_host_template_update", "id", in.ID, "setMacros", len(in.SetMacros), "removeMacros", len(in.RemoveMacros))
 		if err := validateTemplateNames(in.Name, in.Alias); err != nil {
 			logger.Error("failed: centreon_host_template_update", "error", err.Error(), "id", in.ID)
@@ -952,7 +933,6 @@ func hostTemplateDeleteHandlerFn(
 	logger *slog.Logger,
 ) func(ctx context.Context, req *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_host_template_delete")
 		logger.Info("centreon_host_template_delete", "id", in.ID)
 		if err := fn(ctx, in.ID); err != nil {
 			reason := redact.Reason(err)

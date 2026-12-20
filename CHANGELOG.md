@@ -71,10 +71,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `<untrusted-data source="centreon">` and `</untrusted-data>`, each on its
   own line, instead of indented JSON between `<<<CENTREON_DATA_BEGIN>>>` and
   `<<<CENTREON_DATA_END>>>`. A client that strips the fence must match the new
-  tags. A list page over 256 KiB, or a result that takes no `limit` (one
-  object, counts, metrics, the platform status) over 1 MiB, is replaced inside
-  the fence by `{"truncated":true,"totalBytes":N,"prefix":"..."}`; for a list,
-  request a smaller `limit`.
+  tags. A list page over 256 KiB keeps its `meta` and as many leading items as
+  fit and adds `"omitted": N`, the number of items left off its end; request a
+  smaller `limit` or a narrower search to see them (page numbers count `limit`
+  items, so they shift when the `limit` changes). A result that takes no
+  `limit` (one object, counts, metrics, the platform status) over 1 MiB, or a
+  list page that cannot keep even its first item, is replaced inside the fence
+  by `{"truncated":true,"totalBytes":N,"prefix":"..."}`.
 - Error messages the server writes itself (validation errors and classified
   Centreon failures such as `centreon API error (HTTP 500)`) keep their plain
   text. Argument errors from the MCP SDK, such as a wrong type or a missing
@@ -83,7 +86,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are destructive, and `centreon_user_filter_create` documents the fields of
   each criterion.
 - Tool access policy and the untrusted-data fence come from
-  `github.com/tphakala/ruori` v0.1.1.
+  `github.com/tphakala/ruori` v0.2.0.
 
 ### Fixed
 

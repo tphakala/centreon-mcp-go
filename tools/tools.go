@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"strings"
 
@@ -27,7 +28,8 @@ const (
 // selects policy.AccessRead: the tools that write to Centreon are then hidden
 // (not listed, not callable). Otherwise the access level is policy.AccessFull.
 // The handlers close over client, so a server that serves a different client
-// needs its own registrar.
+// needs its own registrar. The registrar names the called tool in each call's
+// context (toolNameHook), so the client's log records carry it.
 func NewRegistrar(client *centreon.Client, logger *slog.Logger, host string, readOnly bool) *policy.Registrar {
 	access := policy.AccessFull
 	if readOnly {
@@ -40,6 +42,7 @@ func NewRegistrar(client *centreon.Client, logger *slog.Logger, host string, rea
 	if err != nil {
 		panic(err)
 	}
+	r.Use(toolNameHook)
 	RegisterAll(r, client, logger, host)
 	if err := r.Finish(); err != nil {
 		panic(err)
@@ -47,7 +50,17 @@ func NewRegistrar(client *centreon.Client, logger *slog.Logger, host string, rea
 	return r
 }
 
-// RegisterAll registers all Centreon tools on r. See NewRegistrar for host.
+// toolNameHook names the called tool in the context, so the Centreon client adds
+// it as the tool attribute of every log record for the call
+// (centreon-go-client v2.6.0 client.go:246-253, :504-535). The hook must pass
+// next a context derived from its own (ruori v0.2.0 policy/hook.go:33, :80-83).
+func toolNameHook(ctx context.Context, req *mcp.CallToolRequest, info policy.CallInfo, next mcp.ToolHandler) (*mcp.CallToolResult, error) {
+	return next(centreon.WithToolName(ctx, info.Name), req)
+}
+
+// RegisterAll registers all Centreon tools on r. See NewRegistrar for host. The
+// tool name in the client's log records comes from the hook NewRegistrar adds, so
+// a registrar built another way logs client calls without a tool name.
 func RegisterAll(r *policy.Registrar, client *centreon.Client, logger *slog.Logger, host string) {
 	if logger == nil {
 		logger = slog.Default()
@@ -83,17 +96,17 @@ func readOnlyTool(title string) *mcp.ToolAnnotations {
 
 // createTool annotates a tool that additively creates a record or submits an additive action.
 func createTool(title string) *mcp.ToolAnnotations {
-	return &mcp.ToolAnnotations{Title: title, DestructiveHint: new(false), IdempotentHint: false, OpenWorldHint: new(true)}
+	return policy.AnnotateCreate(title)
 }
 
 // updateTool annotates a tool that overwrites an existing record or applies configuration changes.
 func updateTool(title string) *mcp.ToolAnnotations {
-	return &mcp.ToolAnnotations{Title: title, DestructiveHint: new(true), IdempotentHint: true, OpenWorldHint: new(true)}
+	return policy.AnnotateUpdate(title)
 }
 
 // deleteTool annotates a tool that deletes a record or cancels a scheduled action.
 func deleteTool(title string) *mcp.ToolAnnotations {
-	return &mcp.ToolAnnotations{Title: title, DestructiveHint: new(true), IdempotentHint: true, OpenWorldHint: new(true)}
+	return policy.AnnotateDelete(title)
 }
 
 // forceCheckTool annotates a tool that forces the monitoring engine to run an
@@ -103,7 +116,7 @@ func deleteTool(title string) *mcp.ToolAnnotations {
 // It carries no ReadOnlyHint, so it is registered as a policy.Write tool and
 // read-only mode hides it.
 func forceCheckTool(title string) *mcp.ToolAnnotations {
-	return &mcp.ToolAnnotations{Title: title, DestructiveHint: new(true), IdempotentHint: false, OpenWorldHint: new(true)}
+	return policy.AnnotateNonIdempotentUpdate(title)
 }
 
 // ListInput is the common input for list tools.
@@ -202,17 +215,18 @@ func successResult(logger *slog.Logger, toolName, format string, args ...any) (r
 // custom macro values), which is attacker-controllable by a compromised
 // monitored host. The fence tells the model to treat the payload as data, not
 // instructions, and escapes the payload so the closing tag can only appear
-// once, at the end. listResult uses it as is:
-// a list page larger than fence.DefaultMaxBytes (256 KiB, kept on purpose: a
-// larger bound would let one call flood the model's context) is replaced inside
-// the fence by a {"truncated":true,"totalBytes":N,"prefix":"..."} object, so the
-// model sees the cut and can retry with a smaller limit. See the server
-// Instructions for the model-side contract.
+// once, at the end. listResult uses it as is: it cuts a list page to
+// fence.DefaultMaxBytes (256 KiB, kept on purpose: a larger bound would let one
+// call flood the model's context) with fence.Fit, dropping the tail items and
+// reporting their count, so the model sees the cut and can retry with a smaller
+// limit. The {"truncated":true,"totalBytes":N,"prefix":"..."} marker remains for
+// detailFence results and for a list page that cannot keep even its first item.
+// See the server Instructions for the model-side contract.
 var dataFence = fence.MustNew("centreon", "")
 
 // detailMaxBytes bounds a result that takes no limit at 1 MiB, four times the
-// list page bound (fence.DefaultMaxBytes, 256 KiB at ruori v0.1.1
-// fence/fence.go:48). Asking again cannot recover what a cut drops, so this
+// list page bound (fence.DefaultMaxBytes, 256 KiB at ruori v0.2.0
+// fence/fence.go:57). Asking again cannot recover what a cut drops, so this
 // bound is set only to stop a hostile or runaway result from flooding the
 // model's context.
 const detailMaxBytes = 1 << 20
@@ -220,7 +234,7 @@ const detailMaxBytes = 1 << 20
 // detailFence is dataFence with the larger detailMaxBytes bound, for jsonResult,
 // whose results take no limit (one object, counts, metrics, a status summary).
 // The source is the same, so the server Instructions cover both fences (ruori
-// v0.1.1 fence/fence.go:275-281 builds them from the source alone).
+// v0.2.0 fence/fence.go:307-313 builds them from the source alone).
 var detailFence = dataFence.WithMaxBytes(detailMaxBytes)
 
 // Fence returns the bounded dataFence, for the server instructions and tests.
@@ -264,15 +278,57 @@ func normalizeList[T any](resp *centreon.ListResponse[T]) {
 	}
 }
 
+// listPage is the list page a list tool returns: the Centreon response and, when
+// the page was cut to fit, the number of items left off its end. Omitted is
+// omitted from the JSON when zero, so a page that fits is byte-identical to the
+// marshaled ListResponse.
+type listPage[T any] struct {
+	centreon.ListResponse[T]
+	Omitted int `json:"omitted,omitempty"`
+}
+
+// listBudget is the text budget listResult gives fence.Fit. It is left open on
+// purpose: the bound on a list page is the body limit of dataFence
+// (fence.DefaultMaxBytes, 256 KiB), which Fit checks on every candidate (ruori
+// v0.2.0 fence/fit.go:28-29, :131-135), so Fit cuts at the same size at which a
+// whole page becomes the truncation marker.
+const listBudget = math.MaxInt
+
 // listResult serializes a paginated list response, normalizing a nil Result slice
 // first so the output is always a JSON array, never null (#85). Every tool whose
 // result IS a *centreon.ListResponse[T] routes through here; a composite tool that
 // merely embeds a ListResponse field calls normalizeList on that field directly
 // (see centreon_platform_status). The page is fenced with the bounded dataFence,
 // because the caller can ask for a smaller page.
+//
+// fence.Fit keeps the longest prefix of the items whose body fits the limit of
+// dataFence and the page records the rest in "omitted". Fit returns text that is
+// already fenced (ruori v0.2.0 fence/fit.go:31-32), so it goes into the result as
+// it is, not through Fence.Result, and anyVal is nil as in fencedResult. A page
+// that cannot keep even its first item, or whose meta alone is over the limit,
+// falls back to the truncation marker, so the model still sees a prefix of it.
 func listResult[T any](resp *centreon.ListResponse[T]) (res *mcp.CallToolResult, anyVal any) {
 	normalizeList(resp)
-	return fencedResult(dataFence, resp)
+	if resp == nil {
+		return fencedResult(dataFence, resp)
+	}
+	// build must return an equal value for an equal prefix, and its size must not
+	// shrink as the prefix grows over the searched range (ruori v0.2.0
+	// fence/fit.go:38-40, :155-160): the "omitted" key stays present for every
+	// prefix but the whole page, which Fit probes first.
+	text, omitted, err := fence.Fit(dataFence, listBudget, resp.Result, func(prefix []T) any {
+		return listPage[T]{
+			ListResponse: centreon.ListResponse[T]{Result: prefix, Meta: resp.Meta},
+			Omitted:      len(resp.Result) - len(prefix),
+		}
+	})
+	switch {
+	case errors.Is(err, fence.ErrOverBudget), err == nil && omitted > 0 && omitted == len(resp.Result):
+		return fencedResult(dataFence, resp)
+	case err != nil:
+		return errorResult("%v", err)
+	}
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil
 }
 
 // errorResult builds an error result with IsError: true. The text must be
@@ -381,7 +437,6 @@ func commonListHandler[T any](
 	in ListInput,
 	requester ListRequester[T],
 ) (*mcp.CallToolResult, any, error) {
-	ctx = centreon.WithToolName(ctx, toolName)
 	logger.Debug(toolName, "page", in.Page, "limit", in.Limit, "search", in.Search)
 
 	opts := buildListOptions(in)

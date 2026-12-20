@@ -107,7 +107,6 @@ func pollerApplyHandlerFn(
 	logger *slog.Logger,
 ) func(ctx context.Context, req *mcp.CallToolRequest, in PollerApplyInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in PollerApplyInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_poller_apply")
 		logger.Info("centreon_poller_apply", "pollerID", in.PollerID)
 		if err := fn(ctx, in.PollerID); err != nil {
 			reason := redact.Reason(err)
@@ -125,7 +124,6 @@ func pollerApplyAllHandlerFn(
 	logger *slog.Logger,
 ) func(ctx context.Context, req *mcp.CallToolRequest, in struct{}) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_poller_apply_all")
 		logger.Info("centreon_poller_apply_all")
 		if err := fn(ctx); err != nil {
 			reason := redact.Reason(err)
@@ -166,7 +164,6 @@ func timePeriodListHandler(client *centreon.Client, logger *slog.Logger) func(ct
 
 func timePeriodGetHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_time_period_get")
 		logger.Debug("centreon_time_period_get", "id", in.ID)
 		tp, err := client.TimePeriods.Get(ctx, in.ID)
 		if err != nil {
@@ -182,7 +179,6 @@ func timePeriodGetHandler(client *centreon.Client, logger *slog.Logger) func(ctx
 
 func timePeriodCreateHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in CreateTimePeriodInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in CreateTimePeriodInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_time_period_create")
 		logger.Info("centreon_time_period_create", "name", in.Name)
 		days := make([]centreon.TimePeriodDay, 0, len(in.Days))
 		for _, d := range in.Days {
@@ -209,7 +205,6 @@ func timePeriodUpdateHandlerFn(
 	logger *slog.Logger,
 ) func(ctx context.Context, req *mcp.CallToolRequest, in UpdateTimePeriodInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in UpdateTimePeriodInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_time_period_update")
 		logger.Info("centreon_time_period_update", "id", in.ID)
 		days := make([]centreon.TimePeriodDay, 0, len(in.Days))
 		for _, d := range in.Days {
@@ -240,7 +235,6 @@ func timePeriodDeleteHandlerFn(
 	logger *slog.Logger,
 ) func(ctx context.Context, req *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in IDInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_time_period_delete")
 		logger.Info("centreon_time_period_delete", "id", in.ID)
 		if err := fn(ctx, in.ID); err != nil {
 			reason := redact.Reason(err)
@@ -290,7 +284,6 @@ func commandCreateHandlerFn(
 	logger *slog.Logger,
 ) func(ctx context.Context, req *mcp.CallToolRequest, in CreateCommandInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in CreateCommandInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_command_create")
 		logger.Info("centreon_command_create", "name", in.Name, "type", in.Type)
 		cmdType, ok := parseCommandType(in.Type)
 		if !ok {

@@ -31,7 +31,6 @@ func connectionTestHandler(client *centreon.Client, logger *slog.Logger, host st
 // never included on the failure path, and no credential ever reaches it.
 func connectionTestHandlerFn(probe func(context.Context) (*centreon.ACLActions, error), logger *slog.Logger, host string) func(ctx context.Context, req *mcp.CallToolRequest, in struct{}) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_connection_test")
 		logger.Debug("centreon_connection_test")
 		_, err := probe(ctx)
 		if err != nil {

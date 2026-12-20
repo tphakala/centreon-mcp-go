@@ -79,7 +79,6 @@ type BulkAcknowledgeInput struct {
 
 func bulkAcknowledgeHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in BulkAcknowledgeInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in BulkAcknowledgeInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_resource_acknowledge")
 		if err := validateResourceType(in.Type); err != nil {
 			res, anyVal := errorResult("%v", err)
 			return res, anyVal, nil
@@ -121,7 +120,6 @@ type BulkDowntimeInput struct {
 
 func bulkDowntimeHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in BulkDowntimeInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in BulkDowntimeInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_resource_downtime")
 		if err := validateResourceType(in.Type); err != nil {
 			res, anyVal := errorResult("%v", err)
 			return res, anyVal, nil
@@ -173,7 +171,6 @@ type BulkCheckInput struct {
 
 func bulkCheckHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in BulkCheckInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in BulkCheckInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_resource_check")
 		if err := validateResourceType(in.Type); err != nil {
 			res, anyVal := errorResult("%v", err)
 			return res, anyVal, nil
@@ -209,7 +206,6 @@ type BulkSubmitInput struct {
 
 func bulkSubmitHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in BulkSubmitInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in BulkSubmitInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_resource_submit")
 		if err := validateResourceType(in.Type); err != nil {
 			res, anyVal := errorResult("%v", err)
 			return res, anyVal, nil
@@ -252,7 +248,6 @@ type BulkCommentInput struct {
 
 func bulkCommentHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in BulkCommentInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in BulkCommentInput) (*mcp.CallToolResult, any, error) {
-		ctx = centreon.WithToolName(ctx, "centreon_resource_comment")
 		if err := validateResourceType(in.Type); err != nil {
 			res, anyVal := errorResult("%v", err)
 			return res, anyVal, nil
