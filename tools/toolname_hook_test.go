@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"log/slog"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -43,20 +45,15 @@ func TestAllTools_ClientLogsNameTheCalledTool(t *testing.T) {
 	ctx := t.Context()
 	cs := connectServerSession(t, ctx, s)
 
-	var listed []*mcp.Tool
-	for tool, lerr := range cs.Tools(ctx, nil) {
-		if lerr != nil {
-			t.Fatalf("listing tools: %v", lerr)
-		}
-		listed = append(listed, tool)
-	}
+	listed := listedTools(t, ctx, cs)
 	if len(listed) == 0 {
 		t.Fatal("no tools registered")
 	}
 
 	// Sequential on purpose: the counter and the log buffer are shared and
 	// reset per tool, as in TestAllTools_ErrorNeverEchoesCredential.
-	for _, tool := range listed {
+	for _, name := range slices.Sorted(maps.Keys(listed)) {
+		tool := listed[name]
 		t.Run(tool.Name, func(t *testing.T) {
 			args := sweepArgs(t, tool)
 			trips.Store(0)
