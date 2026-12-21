@@ -286,6 +286,7 @@ var sweepSchemaKeywords = []string{"type", "description", "properties", "require
 // sweepArgVariants entry.
 func TestAllTools_ErrorNeverEchoesCredential(t *testing.T) {
 	checkSweepFixtures(t)
+	checkSweepTables(t, newSweepSession(t, respTransportError, respTransportError).tools)
 
 	matched := make([]bool, len(sweepReach))
 	for _, first := range sweepResponses {
@@ -302,31 +303,43 @@ func TestAllTools_ErrorNeverEchoesCredential(t *testing.T) {
 	}
 }
 
-// runSweepCell runs every tool and variant in one grid cell, on a fresh client,
-// server and session so no cell depends on another's request history (the
-// client caches the server version across calls).
-func runSweepCell(t *testing.T, first, rest sweepResponse, matched []bool) {
+// sweepSession is a connected MCP session over a fresh client and server whose
+// transport scripts the given responses.
+type sweepSession struct {
+	rt    *scriptedRoundTripper
+	logs  *bytes.Buffer
+	cs    *mcp.ClientSession
+	tools map[string]*mcp.Tool
+}
+
+// newSweepSession builds a fresh client, server and session, so no cell depends
+// on another's request history.
+func newSweepSession(t *testing.T, first, rest sweepResponse) *sweepSession {
 	t.Helper()
 	rt := &scriptedRoundTripper{first: first, rest: rest}
-	client := newSweepClient(t, rt)
-	var logs bytes.Buffer
-	logger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	s := newToolServer("leak-sweep", client, logger, "https://display.example.com", false)
+	logs := &bytes.Buffer{}
+	logger := slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	s := newToolServer("leak-sweep", newSweepClient(t, rt), logger, "https://display.example.com", false)
 	ctx := t.Context()
 	cs := connectServerSession(t, ctx, s)
-
-	listed := listedTools(t, ctx, cs)
-	if len(listed) == 0 {
+	tools := listedTools(t, ctx, cs)
+	if len(tools) == 0 {
 		t.Fatal("no tools registered")
 	}
-	checkSweepTables(t, listed)
+	return &sweepSession{rt: rt, logs: logs, cs: cs, tools: tools}
+}
+
+// runSweepCell runs every tool and variant in one grid cell.
+func runSweepCell(t *testing.T, first, rest sweepResponse, matched []bool) {
+	t.Helper()
+	ss := newSweepSession(t, first, rest)
 
 	// Sequential on purpose: the transport's request log and the log buffer are
 	// shared and reset per call, so a leak or a round trip is attributed to one call.
-	for _, name := range slices.Sorted(maps.Keys(listed)) {
-		for _, call := range sweepCalls(t, listed[name]) {
+	for _, name := range slices.Sorted(maps.Keys(ss.tools)) {
+		for _, call := range sweepCalls(t, ss.tools[name]) {
 			t.Run(name+"/"+call.variant, func(t *testing.T) {
-				methods, isError := callSweepTool(t, cs, name, call.args, rt, &logs, first != respOKEmpty)
+				methods, isError := callSweepTool(t, ss, name, call.args, first != respOKEmpty)
 				checkReach(t, matched, first, rest, name, call.variant, methods, isError)
 			})
 		}
@@ -337,15 +350,15 @@ func runSweepCell(t *testing.T, first, rest sweepResponse, matched []bool) {
 // it ended in an error result when wantError, and that the planted credential
 // appears in no channel. It returns the request methods the call made and
 // whether the result was an error.
-func callSweepTool(t *testing.T, cs *mcp.ClientSession, name string, args map[string]any, rt *scriptedRoundTripper, logs *bytes.Buffer, wantError bool) (methods []string, isError bool) {
+func callSweepTool(t *testing.T, ss *sweepSession, name string, args map[string]any, wantError bool) (methods []string, isError bool) {
 	t.Helper()
-	rt.reset()
-	logs.Reset()
-	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: args})
+	ss.rt.reset()
+	ss.logs.Reset()
+	res, err := ss.cs.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: args})
 	if err != nil {
 		t.Fatalf("protocol error: %v", err)
 	}
-	methods = rt.seen()
+	methods = ss.rt.seen()
 	if len(methods) == 0 {
 		t.Fatalf("call never reached Centreon (args %v); add an override in sweepArgOverrides: %s", args, resultText(res))
 	}
@@ -358,7 +371,7 @@ func callSweepTool(t *testing.T, cs *mcp.ClientSession, name string, args map[st
 	}
 	assertNoCredential(t, resultText(res))
 	assertNoCredential(t, string(sc))
-	assertNoCredential(t, logs.String())
+	assertNoCredential(t, ss.logs.String())
 	return methods, res.IsError
 }
 
