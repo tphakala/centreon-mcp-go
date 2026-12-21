@@ -3,11 +3,16 @@ package tools
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"net"
 	"net/http"
+	"net/url"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -28,68 +33,6 @@ func (failRoundTripper) RoundTrip(*http.Request) (*http.Response, error) {
 // the resulting *url.Error (the #63/#71 leak shape).
 const credBaseURL = "https://" + leakUser + ":1234/" + leakPassword + "@centreon.invalid"
 
-// TestToolHandlers_ErrorNeverEchoesCredential covers the macro read sink that
-// the update handlers reach only when setMacros or removeMacros is given: the
-// handler reads the object first and the read error goes through
-// macroEditCall.plan (macro_merge.go). TestAllTools_ErrorNeverEchoesCredential
-// sends required fields only, so it always takes the write sink instead. Each
-// row drives a handler against a real centreon.Client whose base URL carries a
-// credential and whose every request fails, and asserts the client-facing text
-// never contains the credential.
-func TestToolHandlers_ErrorNeverEchoesCredential(t *testing.T) {
-	client, err := centreon.NewClient(
-		credBaseURL,
-		centreon.WithAPIToken("tok"), // a token makes the client issue the request directly (no login round trip)
-		centreon.WithHTTPClient(&http.Client{Transport: failRoundTripper{}}),
-	)
-	if err != nil {
-		t.Fatalf("NewClient: %v", err)
-	}
-	log := testLogger(t)
-	ctx := t.Context()
-	req := &mcp.CallToolRequest{}
-
-	cases := []struct {
-		name string
-		run  func() (*mcp.CallToolResult, any, error)
-	}{
-		{"host_template_update_macros", func() (*mcp.CallToolResult, any, error) {
-			v := "x"
-			return hostTemplateUpdateHandler(client, log)(ctx, req, UpdateHostTemplateInput{ID: 1, SetMacros: []SetMacroInput{{Name: "A", Value: &v}}})
-		}},
-		{"service_template_update_macros", func() (*mcp.CallToolResult, any, error) {
-			// SetMacros makes the handler read the template first, so this runs
-			// the macro read sink through macroEditCall.
-			v := "x"
-			return serviceTemplateUpdateHandler(client, log)(ctx, req, UpdateServiceTemplateInput{ID: 1, SetMacros: []SetMacroInput{{Name: "A", Value: &v}}})
-		}},
-		{"host_update_macros", func() (*mcp.CallToolResult, any, error) {
-			// SetMacros makes the handler read the host first; the failing
-			// transport yields a *url.Error, so versionSensitiveReason falls
-			// through to redact.Reason.
-			v := "x"
-			return hostUpdateHandler(client, log)(ctx, req, UpdateHostInput{ID: 1, SetMacros: []SetMacroInput{{Name: "A", Value: &v}}})
-		}},
-		{"service_update_macros", func() (*mcp.CallToolResult, any, error) {
-			v := "x"
-			return serviceUpdateHandler(client, log)(ctx, req, UpdateServiceInput{ID: 1, SetMacros: []SetMacroInput{{Name: "A", Value: &v}}})
-		}},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			res, _, err := tc.run()
-			if err != nil {
-				t.Fatalf("handler returned a Go error: %v", err)
-			}
-			if !res.IsError {
-				t.Fatal("expected an error result from the failing client")
-			}
-			assertNoCredential(t, textOf(t, res))
-		})
-	}
-}
-
 // countingFailRoundTripper fails every request like failRoundTripper and counts
 // the requests, so the sweep can prove each tool call reached the client.
 type countingFailRoundTripper struct{ n *atomic.Int64 }
@@ -97,6 +40,160 @@ type countingFailRoundTripper struct{ n *atomic.Int64 }
 func (c countingFailRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
 	c.n.Add(1)
 	return failRoundTripper{}.RoundTrip(r)
+}
+
+// sweepResponse is one scripted answer of the sweep transport.
+type sweepResponse int
+
+const (
+	respTransportError sweepResponse = iota // failRoundTripper: the client returns a *url.Error
+	respOKEmpty                             // 200, body {}
+	respRouteNotFound                       // 404, message starts "No route found for"
+	respNotFound                            // 404, resource message
+	respConflict                            // 409
+	respServerError                         // 500
+)
+
+// sweepResponses lists every kind, in constant order. The grid is the product
+// of this list with itself.
+var sweepResponses = []sweepResponse{
+	respTransportError, respOKEmpty, respRouteNotFound, respNotFound, respConflict, respServerError,
+}
+
+var sweepResponseNames = [...]string{
+	respTransportError: "transport_error",
+	respOKEmpty:        "ok_empty",
+	respRouteNotFound:  "http_404_route",
+	respNotFound:       "http_404",
+	respConflict:       "http_409",
+	respServerError:    "http_500",
+}
+
+func (r sweepResponse) String() string { return sweepResponseNames[r] }
+
+// scriptedRoundTripper answers the first request of a tool call with first and
+// every later request with rest, and records the request methods in order. The
+// HTTP error bodies echo the request line, which carries the credential, so a
+// sink that renders the server message leaks it. It is safe for concurrent use
+// because centreon_platform_status sends several requests at once.
+type scriptedRoundTripper struct {
+	first, rest sweepResponse
+
+	mu      sync.Mutex
+	methods []string
+}
+
+func (s *scriptedRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
+	s.mu.Lock()
+	s.methods = append(s.methods, r.Method)
+	kind := s.rest
+	if len(s.methods) == 1 {
+		kind = s.first
+	}
+	s.mu.Unlock()
+	return scriptedResponse(r, kind)
+}
+
+// reset forgets the recorded requests, so the next call starts at its first.
+func (s *scriptedRoundTripper) reset() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.methods = nil
+}
+
+// seen returns a copy of the recorded request methods.
+func (s *scriptedRoundTripper) seen() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.methods)
+}
+
+func scriptedResponse(r *http.Request, kind sweepResponse) (*http.Response, error) {
+	echo := r.Method + " " + r.URL.String()
+	switch kind {
+	case respTransportError:
+		return failRoundTripper{}.RoundTrip(r)
+	case respOKEmpty:
+		return jsonResponse(r, http.StatusOK, []byte("{}")), nil
+	case respRouteNotFound:
+		return errorResponse(r, http.StatusNotFound, 0, `No route found for "`+echo+`"`)
+	case respNotFound:
+		return errorResponse(r, http.StatusNotFound, http.StatusNotFound, "Host not found: "+echo)
+	case respConflict:
+		return errorResponse(r, http.StatusConflict, http.StatusConflict, "Conflict: "+echo)
+	case respServerError:
+		return errorResponse(r, http.StatusInternalServerError, http.StatusInternalServerError, "Internal error: "+echo)
+	default:
+		return nil, fmt.Errorf("sweep transport: unknown response kind %d", kind)
+	}
+}
+
+func jsonResponse(r *http.Request, status int, body []byte) *http.Response {
+	return &http.Response{
+		StatusCode: status,
+		Header:     http.Header{"Content-Type": {"application/json"}},
+		Body:       io.NopCloser(bytes.NewReader(body)),
+		Request:    r,
+	}
+}
+
+func errorResponse(r *http.Request, status, code int, message string) (*http.Response, error) {
+	body, err := json.Marshal(struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+	}{code, message})
+	if err != nil {
+		return nil, err
+	}
+	return jsonResponse(r, status, body), nil
+}
+
+// newSweepClient builds a client over rt. It has no logger on purpose: records
+// the centreon client emits through its own logger are not asserted here.
+func newSweepClient(t *testing.T, rt http.RoundTripper) *centreon.Client {
+	t.Helper()
+	client, err := centreon.NewClient(
+		credBaseURL,
+		centreon.WithAPIToken("tok"), // a token makes the client issue the request directly (no login round trip)
+		centreon.WithHTTPClient(&http.Client{Transport: rt}),
+	)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	return client
+}
+
+// sweepFixtureChecks says how each scripted kind must reach the client, so a
+// client change in how it classifies a status or body cannot turn a cell into
+// something other than its name says.
+var sweepFixtureChecks = map[sweepResponse]struct {
+	want string
+	ok   func(error) bool
+}{
+	respTransportError: {"a *url.Error", func(err error) bool { _, ok := errors.AsType[*url.Error](err); return ok }},
+	respOKEmpty:        {"no error", func(err error) bool { return err == nil }},
+	respRouteNotFound:  {"a route-not-found error", centreon.IsRouteNotFound},
+	respNotFound: {"a 404 that is not route-not-found", func(err error) bool {
+		return hasHTTPStatus(err, http.StatusNotFound) && !centreon.IsRouteNotFound(err)
+	}},
+	respConflict:    {"an HTTP 409 error", func(err error) bool { return hasHTTPStatus(err, http.StatusConflict) }},
+	respServerError: {"an HTTP 500 error", func(err error) bool { return hasHTTPStatus(err, http.StatusInternalServerError) }},
+}
+
+// checkSweepFixtures makes one real client call per kind and requires the
+// client to see the kind the grid names.
+func checkSweepFixtures(t *testing.T) {
+	t.Helper()
+	for _, kind := range sweepResponses {
+		fixture, ok := sweepFixtureChecks[kind]
+		if !ok {
+			t.Fatalf("sweepFixtureChecks has no entry for %s", kind)
+		}
+		client := newSweepClient(t, &scriptedRoundTripper{first: kind, rest: kind})
+		if _, err := client.Hosts.Get(t.Context(), 1); !fixture.ok(err) {
+			t.Fatalf("fixture %s: want %s from Hosts.Get, got %v", kind, fixture.want, err)
+		}
+	}
 }
 
 // sweepArgOverrides supplies argument values a handler validates before it calls
@@ -114,75 +211,146 @@ var sweepArgOverrides = map[string]map[string]any{
 	"centreon_resource_submit":         {"type": "host"},
 }
 
+// sweepSetMacros is a macro edit the update handlers act on. The value is
+// needed: a new macro without one fails validation before any request
+// (SetMacroInput, macro_merge.go).
+var sweepSetMacros = map[string]any{"setMacros": []any{map[string]any{"name": "A", "value": "x"}}}
+
+// sweepArgVariants adds optional arguments that send a handler down a path the
+// required-only call never takes. Each variant runs in every cell in addition to
+// the required-only call, with the variant's fields set on top of sweepArgs.
+// The update handlers read the object first only when a macro edit is requested
+// (macro_merge.go), so setMacros reaches the macro read sink and, once that read
+// succeeds, the write sink. removeMacros has no variant: it triggers the same
+// read, and against an empty object it changes nothing, so the handler stops
+// before the write. A new optional field that gates an extra Centreon call
+// needs an entry here; the sweep does not discover it.
+var sweepArgVariants = map[string]map[string]map[string]any{
+	"centreon_host_get":                {"includeInherited": {"includeInherited": true}},
+	"centreon_service_get":             {"includeInherited": {"includeInherited": true}},
+	"centreon_host_update":             {"setMacros": sweepSetMacros},
+	"centreon_service_update":          {"setMacros": sweepSetMacros},
+	"centreon_host_template_update":    {"setMacros": sweepSetMacros},
+	"centreon_service_template_update": {"setMacros": sweepSetMacros},
+}
+
+// sweepReach pins that the grid reaches the sinks only a later request can hit.
+// methods is the exact request-method sequence of the call; every row also
+// requires an error result. A row no run matches fails the test.
+var sweepReach = []struct {
+	first, rest   sweepResponse
+	tool, variant string
+	methods       []string
+	site          string // for the failure message
+}{
+	{respRouteNotFound, respTransportError, "centreon_host_get", "includeInherited", []string{"GET"}, "host detail 404 with includeInherited"},
+	{respNotFound, respTransportError, "centreon_host_get", "required", []string{"GET", "GET"}, "host detail 404, getByID fallback fails"},
+	{respOKEmpty, respTransportError, "centreon_host_get", "includeInherited", []string{"GET", "GET"}, "host resolve fails after detail 200"},
+	{respOKEmpty, respTransportError, "centreon_service_get", "includeInherited", []string{"GET", "GET"}, "service resolve fails after detail 200"},
+	{respServerError, respTransportError, "centreon_notification_policy_service_get", "required", []string{"GET", "GET"}, "activation lookup after policy 500"},
+	{respOKEmpty, respTransportError, "centreon_host_update", "setMacros", []string{"GET", "PATCH"}, "write sink after macro read"},
+	{respOKEmpty, respTransportError, "centreon_service_update", "setMacros", []string{"GET", "PATCH"}, "write sink after macro read"},
+	{respOKEmpty, respTransportError, "centreon_host_template_update", "setMacros", []string{"GET", "PATCH"}, "write sink after macro read"},
+	{respOKEmpty, respTransportError, "centreon_service_template_update", "setMacros", []string{"GET", "PATCH"}, "write sink after macro read"},
+	{respTransportError, respTransportError, "centreon_host_update", "setMacros", []string{"GET"}, "macro read sink"},
+	{respTransportError, respTransportError, "centreon_service_update", "setMacros", []string{"GET"}, "macro read sink"},
+	{respTransportError, respTransportError, "centreon_host_template_update", "setMacros", []string{"GET"}, "macro read sink"},
+	{respTransportError, respTransportError, "centreon_service_template_update", "setMacros", []string{"GET"}, "macro read sink"},
+}
+
 // sweepSchemaKeywords are the JSON Schema keywords the argument generator
 // understands. Any other keyword on a schema node it visits fails the test.
 var sweepSchemaKeywords = []string{"type", "description", "properties", "required", "additionalProperties", "items"}
 
 // TestAllTools_ErrorNeverEchoesCredential calls every tool that RegisterAll
 // registers, through an in-memory MCP session, against a real centreon.Client
-// whose base URL carries a credential and whose every request fails. Arguments
-// are generated from each tool's input schema (required fields only, plus
-// sweepArgOverrides). For each tool it requires that the call reached the
-// transport and returned an error result, then asserts the credential is absent
-// from the result text, the structured content and the tools logger output.
+// whose base URL carries a credential. The transport scripts the answers: for
+// every pair of kinds, the first request of a call gets one answer and every
+// later request the other, drawn from a transport error, a 200 with an empty
+// object, a 404 with the route-not-found message, a plain 404, a 409 and a 500.
+// The HTTP error bodies echo the request line, which carries the credential, so
+// a sink that renders the server message leaks it.
 //
-// It covers the error path of the first Centreon call each tool makes with
-// required-only arguments. Code that runs only after a 404 or after an earlier
-// successful call is not reachable through a transport that always fails, so
-// this test does not cover it.
+// Arguments are generated from each tool's input schema (required fields only,
+// plus sweepArgOverrides), and each tool also runs once per sweepArgVariants
+// entry. Every call must reach the transport and leak the credential through
+// none of the result text, the structured content and the tools logger output.
+// A call whose first response is an error must also end in an error result;
+// when the first response succeeds, most tools legitimately succeed, so only the
+// leak and reach checks apply. sweepReach pins the sites that only a later
+// request reaches by their exact request-method sequence.
+//
+// It does not cover: records the centreon client emits through its own logger
+// (the sweep client has none); a third or later request in one call, which gets
+// the same scripted answer as the second; optional arguments without a
+// sweepArgVariants entry.
 func TestAllTools_ErrorNeverEchoesCredential(t *testing.T) {
-	var trips atomic.Int64
-	client, err := centreon.NewClient(
-		credBaseURL,
-		centreon.WithAPIToken("tok"),
-		centreon.WithHTTPClient(&http.Client{Transport: countingFailRoundTripper{&trips}}),
-	)
-	if err != nil {
-		t.Fatalf("NewClient: %v", err)
+	checkSweepFixtures(t)
+
+	matched := make([]bool, len(sweepReach))
+	for _, first := range sweepResponses {
+		for _, rest := range sweepResponses {
+			t.Run(first.String()+"_then_"+rest.String(), func(t *testing.T) {
+				runSweepCell(t, first, rest, matched)
+			})
+		}
 	}
+	for i, row := range sweepReach {
+		if !matched[i] {
+			t.Errorf("reach row %s/%s (%s) under %s_then_%s never ran", row.tool, row.variant, row.site, row.first, row.rest)
+		}
+	}
+}
+
+// runSweepCell runs every tool and variant in one grid cell, on a fresh client,
+// server and session so no cell depends on another's request history (the
+// client caches the server version across calls).
+func runSweepCell(t *testing.T, first, rest sweepResponse, matched []bool) {
+	t.Helper()
+	rt := &scriptedRoundTripper{first: first, rest: rest}
+	client := newSweepClient(t, rt)
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	s := newToolServer("leak-sweep", client, logger, "https://display.example.com", false)
 	ctx := t.Context()
 	cs := connectServerSession(t, ctx, s)
 
-	var listed []*mcp.Tool
-	for tool, lerr := range cs.Tools(ctx, nil) {
-		if lerr != nil {
-			t.Fatalf("listing tools: %v", lerr)
-		}
-		listed = append(listed, tool)
-	}
+	listed := listedTools(t, ctx, cs)
 	if len(listed) == 0 {
 		t.Fatal("no tools registered")
 	}
-	checkSweepOverrides(t, listed)
+	checkSweepTables(t, listed)
 
-	// Sequential on purpose: the counter and the log buffer are shared and
-	// reset per tool, so a leak or a round trip is attributed to one tool.
-	for _, tool := range listed {
-		t.Run(tool.Name, func(t *testing.T) {
-			sweepTool(t, cs, tool, &trips, &logs)
-		})
+	// Sequential on purpose: the transport's request log and the log buffer are
+	// shared and reset per call, so a leak or a round trip is attributed to one call.
+	for _, name := range slices.Sorted(maps.Keys(listed)) {
+		for _, call := range sweepCalls(t, listed[name]) {
+			t.Run(name+"/"+call.variant, func(t *testing.T) {
+				methods, isError := callSweepTool(t, cs, name, call.args, rt, &logs, first != respOKEmpty)
+				checkReach(t, matched, first, rest, name, call.variant, methods, isError)
+			})
+		}
 	}
 }
 
-// sweepTool calls one tool and checks it reached the client, failed, and leaked
-// the planted credential through no channel.
-func sweepTool(t *testing.T, cs *mcp.ClientSession, tool *mcp.Tool, trips *atomic.Int64, logs *bytes.Buffer) {
+// callSweepTool calls one tool, requires that the call reached the client, that
+// it ended in an error result when wantError, and that the planted credential
+// appears in no channel. It returns the request methods the call made and
+// whether the result was an error.
+func callSweepTool(t *testing.T, cs *mcp.ClientSession, name string, args map[string]any, rt *scriptedRoundTripper, logs *bytes.Buffer, wantError bool) (methods []string, isError bool) {
 	t.Helper()
-	args := sweepArgs(t, tool)
-	trips.Store(0)
+	rt.reset()
 	logs.Reset()
-	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: tool.Name, Arguments: args})
+	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: args})
 	if err != nil {
 		t.Fatalf("protocol error: %v", err)
 	}
-	if trips.Load() == 0 {
+	methods = rt.seen()
+	if len(methods) == 0 {
 		t.Fatalf("call never reached Centreon (args %v); add an override in sweepArgOverrides: %s", args, resultText(res))
 	}
-	if !res.IsError {
-		t.Fatal("expected an error result from the failing client")
+	if wantError && !res.IsError {
+		t.Fatal("expected an error result: the first response was an error")
 	}
 	sc, err := json.Marshal(res.StructuredContent)
 	if err != nil {
@@ -191,6 +359,25 @@ func sweepTool(t *testing.T, cs *mcp.ClientSession, tool *mcp.Tool, trips *atomi
 	assertNoCredential(t, resultText(res))
 	assertNoCredential(t, string(sc))
 	assertNoCredential(t, logs.String())
+	return methods, res.IsError
+}
+
+// checkReach marks the reach row for this cell and call, if any, and requires
+// its exact request-method sequence and an error result.
+func checkReach(t *testing.T, matched []bool, first, rest sweepResponse, tool, variant string, methods []string, isError bool) {
+	t.Helper()
+	for i, row := range sweepReach {
+		if row.first != first || row.rest != rest || row.tool != tool || row.variant != variant {
+			continue
+		}
+		matched[i] = true
+		if !slices.Equal(methods, row.methods) {
+			t.Errorf("reach (%s): request methods %v, want %v", row.site, methods, row.methods)
+		}
+		if !isError {
+			t.Errorf("reach (%s): want an error result", row.site)
+		}
+	}
 }
 
 // resultText joins the text of every content item.
@@ -204,27 +391,70 @@ func resultText(res *mcp.CallToolResult) string {
 	return b.String()
 }
 
-// checkSweepOverrides fails when an override names a tool or a field that no
-// longer exists, so the table cannot rot silently.
-func checkSweepOverrides(t *testing.T, listed []*mcp.Tool) {
+// checkSweepTables fails when sweepArgOverrides, sweepArgVariants or sweepReach
+// names a tool, field or variant that no longer exists, so the tables cannot rot
+// silently.
+func checkSweepTables(t *testing.T, listed map[string]*mcp.Tool) {
 	t.Helper()
 	props := map[string]map[string]json.RawMessage{}
-	for _, tool := range listed {
-		node := schemaNode(t, tool.Name, rawSchema(t, tool))
-		props[tool.Name] = schemaProperties(t, tool.Name, node)
+	for name, tool := range listed {
+		node := schemaNode(t, name, rawSchema(t, tool))
+		props[name] = schemaProperties(t, name, node)
 	}
 	for _, name := range slices.Sorted(maps.Keys(sweepArgOverrides)) {
-		p, ok := props[name]
-		if !ok {
-			t.Errorf("sweepArgOverrides names %s, which is not a registered tool", name)
-			continue
-		}
-		for field := range sweepArgOverrides[name] {
-			if _, ok := p[field]; !ok {
-				t.Errorf("sweepArgOverrides sets %s.%s, which is not in its input schema", name, field)
-			}
+		checkSweepFields(t, "sweepArgOverrides", name, props, sweepArgOverrides[name])
+	}
+	for _, name := range slices.Sorted(maps.Keys(sweepArgVariants)) {
+		for _, variant := range slices.Sorted(maps.Keys(sweepArgVariants[name])) {
+			checkSweepFields(t, "sweepArgVariants", name, props, sweepArgVariants[name][variant])
 		}
 	}
+	for _, row := range sweepReach {
+		if _, ok := props[row.tool]; !ok {
+			t.Errorf("sweepReach names %s, which is not a registered tool", row.tool)
+			continue
+		}
+		if _, ok := sweepArgVariants[row.tool][row.variant]; row.variant != "required" && !ok {
+			t.Errorf("sweepReach names %s/%s, which is neither required nor a sweepArgVariants entry", row.tool, row.variant)
+		}
+	}
+}
+
+// checkSweepFields requires tool to be registered and every field to be in its
+// input schema.
+func checkSweepFields(t *testing.T, table, tool string, props map[string]map[string]json.RawMessage, fields map[string]any) {
+	t.Helper()
+	p, ok := props[tool]
+	if !ok {
+		t.Errorf("%s names %s, which is not a registered tool", table, tool)
+		return
+	}
+	for field := range fields {
+		if _, ok := p[field]; !ok {
+			t.Errorf("%s sets %s.%s, which is not in its input schema", table, tool, field)
+		}
+	}
+}
+
+// sweepCall is one argument set the sweep sends to a tool.
+type sweepCall struct {
+	variant string
+	args    map[string]any
+}
+
+// sweepCalls returns the required-only call, then one call per sweepArgVariants
+// entry of the tool, in variant-name order.
+func sweepCalls(t *testing.T, tool *mcp.Tool) []sweepCall {
+	t.Helper()
+	variants := slices.Sorted(maps.Keys(sweepArgVariants[tool.Name]))
+	calls := make([]sweepCall, 0, 1+len(variants))
+	calls = append(calls, sweepCall{"required", sweepArgs(t, tool)})
+	for _, variant := range variants {
+		args := sweepArgs(t, tool)
+		maps.Copy(args, sweepArgVariants[tool.Name][variant])
+		calls = append(calls, sweepCall{variant, args})
+	}
+	return calls
 }
 
 func rawSchema(t *testing.T, tool *mcp.Tool) json.RawMessage {
