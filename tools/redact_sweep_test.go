@@ -34,7 +34,7 @@ func (failRoundTripper) RoundTrip(*http.Request) (*http.Response, error) {
 const credBaseURL = "https://" + leakUser + ":1234/" + leakPassword + "@centreon.invalid"
 
 // countingFailRoundTripper fails every request like failRoundTripper and counts
-// the requests, so the sweep can prove each tool call reached the client.
+// the requests.
 type countingFailRoundTripper struct{ n *atomic.Int64 }
 
 func (c countingFailRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -212,8 +212,8 @@ var sweepArgOverrides = map[string]map[string]any{
 }
 
 // sweepSetMacros is a macro edit the update handlers act on. The value is
-// needed: a new macro without one fails validation before any request
-// (SetMacroInput, macro_merge.go).
+// needed to reach the write: a new macro without one is rejected after the read
+// and before the write (newMacroFromInput, macro_merge.go).
 var sweepSetMacros = map[string]any{"setMacros": []any{map[string]any{"name": "A", "value": "x"}}}
 
 // sweepArgVariants adds optional arguments that send a handler down a path the
@@ -234,7 +234,8 @@ var sweepArgVariants = map[string]map[string]map[string]any{
 	"centreon_service_template_update": {"setMacros": sweepSetMacros},
 }
 
-// sweepReach pins that the grid reaches the sinks only a later request can hit.
+// sweepReach pins that the grid reaches the sinks behind a later request or an
+// optional argument.
 // methods is the exact request-method sequence of the call; every row also
 // requires an error result. A row no run matches fails the test.
 var sweepReach = []struct {
@@ -277,8 +278,9 @@ var sweepSchemaKeywords = []string{"type", "description", "properties", "require
 // none of the result text, the structured content and the tools logger output.
 // A call whose first response is an error must also end in an error result;
 // when the first response succeeds, most tools legitimately succeed, so only the
-// leak and reach checks apply. sweepReach pins the sites that only a later
-// request reaches by their exact request-method sequence.
+// leak and reach checks apply. sweepReach pins, by exact
+// request-method sequence, the sites behind a later request or an optional
+// argument.
 //
 // It does not cover: records the centreon client emits through its own logger
 // (the sweep client has none); a third or later request in one call, which gets
