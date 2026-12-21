@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -165,7 +166,8 @@ func newSweepClient(t *testing.T, rt http.RoundTripper) *centreon.Client {
 
 // sweepFixtureChecks says how each scripted kind must reach the client, so a
 // client change in how it classifies a status or body cannot turn a cell into
-// something other than its name says.
+// something other than its name says. checkSweepFixtures also requires the
+// planted credential markers in the text of every error the probe call returns.
 var sweepFixtureChecks = map[sweepResponse]struct {
 	want string
 	ok   func(error) bool
@@ -190,8 +192,17 @@ func checkSweepFixtures(t *testing.T) {
 			t.Fatalf("sweepFixtureChecks has no entry for %s", kind)
 		}
 		client := newSweepClient(t, &scriptedRoundTripper{first: kind, rest: kind})
-		if _, err := client.Hosts.Get(t.Context(), 1); !fixture.ok(err) {
+		_, err := client.Hosts.Get(t.Context(), 1)
+		if !fixture.ok(err) {
 			t.Fatalf("fixture %s: want %s from Hosts.Get, got %v", kind, fixture.want, err)
+		}
+		if err == nil {
+			continue
+		}
+		for _, marker := range []string{leakUser, leakPassword} {
+			if !strings.Contains(err.Error(), marker) {
+				t.Fatalf("fixture %s: the error from Hosts.Get lacks the planted marker %q, so a leak check on that kind would prove nothing", kind, marker)
+			}
 		}
 	}
 }
