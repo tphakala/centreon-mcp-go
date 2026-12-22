@@ -9,8 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `centreon_command_create` creates a command on Centreon 25.10 and 26.10.
-  Commands cannot be changed or deleted through this server yet.
+- `centreon_command_create` creates a command on Centreon 25.10 and 26.10, with
+  an optional `connectorID`, and on 26.10 a `comment` (#146).
+- `centreon_command_update`, `centreon_command_duplicate` and
+  `centreon_command_delete` change, copy and remove commands. They need Centreon
+  26.10 or later and say so on an older server. Update returns the command as
+  Centreon stored it. Duplicate returns the copies and the sources that could
+  not be copied. Centreon deletes a command that is in use, and what used it is
+  left without it, so the delete tool says how to check first (#146).
+- `centreon_command_get` returns one command and `centreon_connector_list` lists
+  the connectors a command can run through (#146).
+- `centreon_host_template_create`, `centreon_host_template_update`,
+  `centreon_service_template_create` and `centreon_service_template_update` take
+  `comment`, on on-premises Centreon only. On update an empty string clears it
+  (#141).
 - `centreon_host_update` takes `templates`, which replaces the host's templates
   in the given order (repeated IDs are dropped, an empty list removes all of
   them), and `centreon_service_update` takes `serviceTemplateID`, which moves

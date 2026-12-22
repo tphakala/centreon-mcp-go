@@ -159,7 +159,7 @@ func wantClassByName(name string) policy.Class {
 	switch {
 	case strings.HasSuffix(name, "_delete"), strings.HasSuffix(name, "_cancel"):
 		return policy.Delete
-	case strings.HasSuffix(name, "_create"), strings.HasSuffix(name, "_update"),
+	case strings.HasSuffix(name, "_create"), strings.HasSuffix(name, "_update"), strings.HasSuffix(name, "_duplicate"),
 		strings.HasPrefix(name, "centreon_resource_"), strings.HasPrefix(name, "centreon_poller_apply"):
 		return policy.Write
 	default:

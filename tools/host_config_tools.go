@@ -146,13 +146,13 @@ func RegisterHostConfigTools(s *policy.Registrar, client *centreon.Client, logge
 
 	addTool(s, policy.Write, &mcp.Tool{
 		Name:        "centreon_host_template_create",
-		Description: "Define a new host template, a reusable blueprint that hosts and other host templates inherit checks, macros, and settings from, with a name and an alias plus an optional check command and arguments, parent templates in inheritance order, categories, and macros, and return its numeric ID. Use this when rolling out a new template; to change one use centreon_host_template_update, to apply it to a host use the templates field of centreon_host_create or centreon_host_update, and to find existing templates use centreon_host_template_list. Requires name and a non-empty alias. Repeated template IDs are removed. The template stays configuration-only until pushed live with centreon_poller_apply. Writes to Centreon.",
+		Description: "Define a new host template, a reusable blueprint that hosts and other host templates inherit checks, macros, and settings from, with a name and an alias plus an optional check command and arguments, parent templates in inheritance order, categories, macros, and a comment (on-premises Centreon only), and return its numeric ID. Use this when rolling out a new template; to change one use centreon_host_template_update, to apply it to a host use the templates field of centreon_host_create or centreon_host_update, and to find existing templates use centreon_host_template_list. Requires name and a non-empty alias. Repeated template IDs are removed. The template stays configuration-only until pushed live with centreon_poller_apply. Writes to Centreon.",
 		Annotations: createTool("Create host template"),
 	}, hostTemplateCreateHandler(client, logger))
 
 	addTool(s, policy.Write, &mcp.Tool{
 		Name:        "centreon_host_template_update",
-		Description: "Modify selected fields of an existing host template such as name, alias, check command and arguments, check period, check intervals, parent templates, or categories, leaving unspecified fields untouched, and add, change, or remove its custom macros with setMacros and removeMacros. templates replaces the template's parents with the given host template IDs in inheritance order (find them with centreon_host_template_list), an empty list removes all of them, and repeated IDs are removed. categories replaces the categories you can see with the given host category IDs. Use this to edit a template created with centreon_host_template_create; to create one use that tool and to remove one use centreon_host_template_delete. Requires id, applies a partial update, and the change stays configuration-only until pushed live with centreon_poller_apply. Macro edits are merged into the macros defined directly on the template, so untouched macros and stored passwords are kept: setMacros matches names case-insensitively and needs a value only for a new macro or a new password, and removeMacros ignores a name that is not a direct macro (it may be inherited from a parent template). Centreon does not keep a direct macro whose value and password flag equal the inherited one, nor a non-password direct macro with an empty value that the check command defines, and removing a direct macro makes the inherited value, if any, effective. Centreon applies parent and check command changes before it compares macros, so in a call that also changes templates or checkCommandID, a direct macro equal to what the new parents or command provide is dropped. Macro edits first read the template and then write its full macro set, so a concurrent edit made between the read and the write can be overwritten, and they need the per-template detail route, which the other fields do not. Destructive: the values it replaces cannot be restored. Writes to Centreon.",
+		Description: "Modify selected fields of an existing host template such as name, alias, comment (on-premises Centreon only), check command and arguments, check period, check intervals, parent templates, or categories, leaving unspecified fields untouched, and add, change, or remove its custom macros with setMacros and removeMacros. templates replaces the template's parents with the given host template IDs in inheritance order (find them with centreon_host_template_list), an empty list removes all of them, and repeated IDs are removed. categories replaces the categories you can see with the given host category IDs. Use this to edit a template created with centreon_host_template_create; to create one use that tool and to remove one use centreon_host_template_delete. Requires id, applies a partial update, and the change stays configuration-only until pushed live with centreon_poller_apply. Macro edits are merged into the macros defined directly on the template, so untouched macros and stored passwords are kept: setMacros matches names case-insensitively and needs a value only for a new macro or a new password, and removeMacros ignores a name that is not a direct macro (it may be inherited from a parent template). Centreon does not keep a direct macro whose value and password flag equal the inherited one, nor a non-password direct macro with an empty value that the check command defines, and removing a direct macro makes the inherited value, if any, effective. Centreon applies parent and check command changes before it compares macros, so in a call that also changes templates or checkCommandID, a direct macro equal to what the new parents or command provide is dropped. Macro edits first read the template and then write its full macro set, so a concurrent edit made between the read and the write can be overwritten, and they need the per-template detail route, which the other fields do not. Destructive: the values it replaces cannot be restored. Writes to Centreon.",
 		Annotations: updateTool("Update host template"),
 	}, hostTemplateUpdateHandler(client, logger))
 
@@ -777,6 +777,7 @@ func hostTemplateGetHandler(client *centreon.Client, logger *slog.Logger) func(c
 type CreateHostTemplateInput struct {
 	Name             string       `json:"name"                       jsonschema:"Host template name"`
 	Alias            string       `json:"alias"                      jsonschema:"Host template alias. Centreon requires a non-empty alias"`
+	Comment          string       `json:"comment,omitempty"          jsonschema:"Comment on the template. On-premises Centreon only: Centreon Cloud refuses the call"`
 	CheckCommandID   int          `json:"checkCommandID,omitempty"   jsonschema:"Check command ID"`
 	CheckCommandArgs []string     `json:"checkCommandArgs,omitempty" jsonschema:"Check command arguments, in $ARG1$, $ARG2$ order"`
 	Templates        []int        `json:"templates,omitempty"        jsonschema:"Parent host template IDs in inheritance order (the first wins). Repeated IDs are removed"`
@@ -789,6 +790,7 @@ type UpdateHostTemplateInput struct {
 	ID                  int       `json:"id"                            jsonschema:"Host template ID"`
 	Name                *string   `json:"name,omitempty"                jsonschema:"Host template name"`
 	Alias               *string   `json:"alias,omitempty"               jsonschema:"Host template alias; must not be empty"`
+	Comment             *string   `json:"comment,omitempty"             jsonschema:"Comment on the template, replacing the current one; an empty string clears it. On-premises Centreon only: Centreon Cloud refuses the call"`
 	CheckCommandID      *int      `json:"checkCommandID,omitempty"      jsonschema:"Check command ID"`
 	CheckCommandArgs    *[]string `json:"checkCommandArgs,omitempty"    jsonschema:"Check command arguments, replacing the current ones"`
 	CheckTimeperiodID   *int      `json:"checkTimeperiodID,omitempty"   jsonschema:"Check time period ID"`
@@ -819,6 +821,7 @@ func hostTemplateCreateHandlerFn(
 		id, err := create(ctx, centreon.CreateHostTemplateRequest{
 			Name:             in.Name,
 			Alias:            in.Alias,
+			Comment:          in.Comment,
 			CheckCommandID:   in.CheckCommandID,
 			CheckCommandArgs: in.CheckCommandArgs,
 			Categories:       optionalIDs(in.Categories),
@@ -852,6 +855,7 @@ func buildUpdateHostTemplateRequest(in *UpdateHostTemplateInput) centreon.Update
 	req := centreon.UpdateHostTemplateRequest{
 		Name:                in.Name,
 		Alias:               in.Alias,
+		Comment:             in.Comment,
 		CheckCommandID:      in.CheckCommandID,
 		CheckTimeperiodID:   in.CheckTimeperiodID,
 		MaxCheckAttempts:    in.MaxCheckAttempts,

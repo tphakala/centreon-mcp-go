@@ -284,7 +284,7 @@
   {
     "name": "centreon_command_create",
     "title": "",
-    "description": "Define a new command, the plugin invocation that hosts, services and their templates run as a check or that Centreon runs for notifications, from a name, a type, and a command line, and return its numeric ID. Use this to add the check command for a new or updated template before pointing the template at it; to find existing commands use centreon_command_list. type is check, notification, miscellaneous, or discovery (centreon_command_list shows them as 2, 1, 3 and 4). This server cannot change or delete a command afterwards, so check the name and command line first; a name that already exists fails with HTTP 409. The command stays configuration-only until pushed live with centreon_poller_apply. Writes to Centreon.",
+    "description": "Define a new command, the plugin invocation that hosts, services and their templates run as a check or that Centreon runs for notifications, from a name, a type, and a command line, and return its numeric ID. Use this to add the check command for a new or updated template before pointing the template at it; to find existing commands use centreon_command_list. type is check, notification, miscellaneous, or discovery (centreon_command_list shows them as 2, 1, 3 and 4). connectorID runs the command through a connector from centreon_connector_list, and comment needs Centreon 26.10 or later. A name that already exists fails with HTTP 409. Changing or removing the command later with centreon_command_update or centreon_command_delete also needs Centreon 26.10, so on an older server check the name and command line first. The command stays configuration-only until pushed live with centreon_poller_apply. Writes to Centreon.",
     "annotations": {
       "title": "Create command",
       "readOnlyHint": false,
@@ -298,6 +298,14 @@
         "commandLine": {
           "description": "Command line, for example $USER1$/check_nrpe -H $HOSTADDRESS$ -c $ARG1$",
           "type": "string"
+        },
+        "comment": {
+          "description": "Comment on the command. Needs Centreon 26.10 or later; an older server refuses the call",
+          "type": "string"
+        },
+        "connectorID": {
+          "description": "ID of the connector that runs the command (see centreon_connector_list). Omit for none",
+          "type": "integer"
         },
         "isShell": {
           "description": "Run the command through a shell (default false)",
@@ -322,9 +330,93 @@
     "outputSchema": null
   },
   {
+    "name": "centreon_command_delete",
+    "title": "",
+    "description": "Permanently remove one command by its numeric id. Centreon does not refuse when the command is in use: hosts, services, and templates that run it as check command or event handler are left without one, and contacts lose it as notification command. Check used_hosts_count, used_host_templates_count, used_services_count, and used_service_templates_count in centreon_command_list first (contacts are not counted there), and move the users to another command. Use this to retire an unused command; to correct one in place use centreon_command_update. Needs Centreon 26.10 or later. A command that comes from a monitoring connector cannot be deleted. The deletion stays configuration-only until pushed live with centreon_poller_apply. Destructive: the command and its links cannot be restored. Writes to Centreon.",
+    "annotations": {
+      "title": "Delete command",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "Resource ID",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "outputSchema": null
+  },
+  {
+    "name": "centreon_command_duplicate",
+    "title": "",
+    "description": "Copy one or more existing commands by id, and return the id of each copy plus the reason for each source that was not copied. Use this to start a variant from a working command, then rename and edit the copy with centreon_command_update; to define a command from scratch use centreon_command_create. Needs Centreon 26.10 or later. Requires ids. Centreon names each copy after its source plus a unique suffix, so call centreon_command_get for the name, and it does not say which source a copy came from, so copy one command at a time when that matters. An id given twice is copied once. When only some sources could be copied the call succeeds and lists the rest under failures; when none could, it is an error. Each call makes new copies, which stay configuration-only until pushed live with centreon_poller_apply. Writes to Centreon.",
+    "annotations": {
+      "title": "Duplicate commands",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "ids": {
+          "description": "IDs of the commands to copy, at least one",
+          "items": {
+            "type": "integer"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        }
+      },
+      "required": [
+        "ids"
+      ],
+      "type": "object"
+    },
+    "outputSchema": null
+  },
+  {
+    "name": "centreon_command_get",
+    "title": "",
+    "description": "Fetch one command definition by its numeric id: its name, type, command line, and whether it is active. Use this once you have an id from centreon_command_list, for example to see what centreon_command_update or centreon_command_delete would change. On Centreon 26.10 it also returns the shell flag, connector, comment, and macros, which the 26.10 list leaves out; an older server returns only what its list shows. It does not say how many hosts and services use the command; on 26.10 centreon_command_list does. Read-only.",
+    "annotations": {
+      "title": "Get command",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "Resource ID",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "outputSchema": null
+  },
+  {
     "name": "centreon_command_list",
     "title": "",
-    "description": "Retrieve the command definitions (checks, notifications, and other plugin invocations) that hosts and services reference to run their monitoring plugins. Use this to find command names and IDs when configuring monitoring; to add one use centreon_command_create; unlike centreon_server_list (pollers) or centreon_time_period_list (schedules), these are the executable command templates. Supports name search and pagination (page 1, limit 30, max 100). Read-only.",
+    "description": "Retrieve the command definitions (checks, notifications, and other plugin invocations) that hosts and services reference to run their monitoring plugins. Use this to find command names and IDs when configuring monitoring; for one command in full use centreon_command_get, and to add one use centreon_command_create; on Centreon 26.10 each row also counts the hosts, services, and templates that use the command (used_hosts_count and the like); unlike centreon_server_list (pollers) or centreon_time_period_list (schedules), these are the executable command templates. Supports name search and pagination (page 1, limit 30, max 100). Read-only.",
     "annotations": {
       "title": "List commands",
       "readOnlyHint": true,
@@ -353,6 +445,74 @@
     "outputSchema": null
   },
   {
+    "name": "centreon_command_update",
+    "title": "",
+    "description": "Modify selected fields of an existing command (name, command line, shell flag, active flag, connector, or comment), leaving unspecified fields untouched, and return the command as Centreon stored it. Use this to correct a command in place, which affects every host, service, and template that uses it; to try a change on a copy first use centreon_command_duplicate, and to add a new command use centreon_command_create. Needs Centreon 26.10 or later. Requires id. The type cannot be changed. Centreon trims the name and turns spaces inside it into underscores, so read the stored name from the result; a name another command uses fails with HTTP 409. A command that comes from a monitoring connector (is_from_monitoring_connector) accepts at most a change of isActivated. The change stays configuration-only until pushed live with centreon_poller_apply. Destructive: the values it replaces cannot be restored, so read them first with centreon_command_get. Writes to Centreon.",
+    "annotations": {
+      "title": "Update command",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "commandLine": {
+          "description": "Command line, replacing the current one",
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "comment": {
+          "description": "Comment on the command; an empty string clears it",
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "connectorID": {
+          "description": "ID of the connector that runs the command (see centreon_connector_list); 0 removes the connector",
+          "type": [
+            "null",
+            "integer"
+          ]
+        },
+        "id": {
+          "description": "Command ID",
+          "type": "integer"
+        },
+        "isActivated": {
+          "description": "Whether the command is active",
+          "type": [
+            "null",
+            "boolean"
+          ]
+        },
+        "isShell": {
+          "description": "Run the command through a shell",
+          "type": [
+            "null",
+            "boolean"
+          ]
+        },
+        "name": {
+          "description": "Command name",
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "outputSchema": null
+  },
+  {
     "name": "centreon_connection_test",
     "title": "",
     "description": "Verify that the configured Centreon API credentials authenticate and the API is reachable with a lightweight read of the current user's allowed actions, which any authenticated API user may call. On success the result names the connected Centreon host, with any embedded credentials redacted, or reports the literal (redacted host) when the configured URL is shaped so that the host cannot be identified without risking exposure of a credential, or when its IPv6 zone uses characters other than ASCII letters, digits, hyphen, period, underscore and tilde. Takes no arguments; call this first to confirm connectivity before using other tools. Read-only.",
@@ -365,6 +525,37 @@
     },
     "inputSchema": {
       "additionalProperties": false,
+      "type": "object"
+    },
+    "outputSchema": null
+  },
+  {
+    "name": "centreon_connector_list",
+    "title": "",
+    "description": "Retrieve the connectors (such as the Perl or SSH connector), the long-running processes that execute commands without starting a new program for each check. Use this to find the id for connectorID of centreon_command_create or centreon_command_update; for the commands themselves use centreon_command_list. Supports name search and pagination (page 1, limit 30, max 100). Read-only.",
+    "annotations": {
+      "title": "List connectors",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "description": "Results per page (default 30, max 100)",
+          "type": "integer"
+        },
+        "page": {
+          "description": "Page number (default 1)",
+          "type": "integer"
+        },
+        "search": {
+          "description": "Filter by name (like match)",
+          "type": "string"
+        }
+      },
       "type": "object"
     },
     "outputSchema": null
@@ -1420,7 +1611,7 @@
   {
     "name": "centreon_host_template_create",
     "title": "",
-    "description": "Define a new host template, a reusable blueprint that hosts and other host templates inherit checks, macros, and settings from, with a name and an alias plus an optional check command and arguments, parent templates in inheritance order, categories, and macros, and return its numeric ID. Use this when rolling out a new template; to change one use centreon_host_template_update, to apply it to a host use the templates field of centreon_host_create or centreon_host_update, and to find existing templates use centreon_host_template_list. Requires name and a non-empty alias. Repeated template IDs are removed. The template stays configuration-only until pushed live with centreon_poller_apply. Writes to Centreon.",
+    "description": "Define a new host template, a reusable blueprint that hosts and other host templates inherit checks, macros, and settings from, with a name and an alias plus an optional check command and arguments, parent templates in inheritance order, categories, macros, and a comment (on-premises Centreon only), and return its numeric ID. Use this when rolling out a new template; to change one use centreon_host_template_update, to apply it to a host use the templates field of centreon_host_create or centreon_host_update, and to find existing templates use centreon_host_template_list. Requires name and a non-empty alias. Repeated template IDs are removed. The template stays configuration-only until pushed live with centreon_poller_apply. Writes to Centreon.",
     "annotations": {
       "title": "Create host template",
       "readOnlyHint": false,
@@ -1458,6 +1649,10 @@
         "checkCommandID": {
           "description": "Check command ID",
           "type": "integer"
+        },
+        "comment": {
+          "description": "Comment on the template. On-premises Centreon only: Centreon Cloud refuses the call",
+          "type": "string"
         },
         "macros": {
           "description": "Custom macros",
@@ -1601,7 +1796,7 @@
   {
     "name": "centreon_host_template_update",
     "title": "",
-    "description": "Modify selected fields of an existing host template such as name, alias, check command and arguments, check period, check intervals, parent templates, or categories, leaving unspecified fields untouched, and add, change, or remove its custom macros with setMacros and removeMacros. templates replaces the template's parents with the given host template IDs in inheritance order (find them with centreon_host_template_list), an empty list removes all of them, and repeated IDs are removed. categories replaces the categories you can see with the given host category IDs. Use this to edit a template created with centreon_host_template_create; to create one use that tool and to remove one use centreon_host_template_delete. Requires id, applies a partial update, and the change stays configuration-only until pushed live with centreon_poller_apply. Macro edits are merged into the macros defined directly on the template, so untouched macros and stored passwords are kept: setMacros matches names case-insensitively and needs a value only for a new macro or a new password, and removeMacros ignores a name that is not a direct macro (it may be inherited from a parent template). Centreon does not keep a direct macro whose value and password flag equal the inherited one, nor a non-password direct macro with an empty value that the check command defines, and removing a direct macro makes the inherited value, if any, effective. Centreon applies parent and check command changes before it compares macros, so in a call that also changes templates or checkCommandID, a direct macro equal to what the new parents or command provide is dropped. Macro edits first read the template and then write its full macro set, so a concurrent edit made between the read and the write can be overwritten, and they need the per-template detail route, which the other fields do not. Destructive: the values it replaces cannot be restored. Writes to Centreon.",
+    "description": "Modify selected fields of an existing host template such as name, alias, comment (on-premises Centreon only), check command and arguments, check period, check intervals, parent templates, or categories, leaving unspecified fields untouched, and add, change, or remove its custom macros with setMacros and removeMacros. templates replaces the template's parents with the given host template IDs in inheritance order (find them with centreon_host_template_list), an empty list removes all of them, and repeated IDs are removed. categories replaces the categories you can see with the given host category IDs. Use this to edit a template created with centreon_host_template_create; to create one use that tool and to remove one use centreon_host_template_delete. Requires id, applies a partial update, and the change stays configuration-only until pushed live with centreon_poller_apply. Macro edits are merged into the macros defined directly on the template, so untouched macros and stored passwords are kept: setMacros matches names case-insensitively and needs a value only for a new macro or a new password, and removeMacros ignores a name that is not a direct macro (it may be inherited from a parent template). Centreon does not keep a direct macro whose value and password flag equal the inherited one, nor a non-password direct macro with an empty value that the check command defines, and removing a direct macro makes the inherited value, if any, effective. Centreon applies parent and check command changes before it compares macros, so in a call that also changes templates or checkCommandID, a direct macro equal to what the new parents or command provide is dropped. Macro edits first read the template and then write its full macro set, so a concurrent edit made between the read and the write can be overwritten, and they need the per-template detail route, which the other fields do not. Destructive: the values it replaces cannot be restored. Writes to Centreon.",
     "annotations": {
       "title": "Update host template",
       "readOnlyHint": false,
@@ -1651,6 +1846,13 @@
           "type": [
             "null",
             "integer"
+          ]
+        },
+        "comment": {
+          "description": "Comment on the template, replacing the current one; an empty string clears it. On-premises Centreon only: Centreon Cloud refuses the call",
+          "type": [
+            "null",
+            "string"
           ]
         },
         "id": {
@@ -3508,7 +3710,7 @@
   {
     "name": "centreon_service_template_create",
     "title": "",
-    "description": "Define a new service template, a reusable preset that services and other service templates inherit checks, macros, and settings from, with a name and an alias plus an optional check command and arguments, a parent service template (serviceTemplateID), the host templates it is linked to (hostTemplates), service categories, and macros, and return its numeric ID. Use this when rolling out a new template; to change one use centreon_service_template_update, to put existing services on it use serviceTemplateID of centreon_service_update, to create a service from it use centreon_service_create, and to find templates use centreon_service_template_list. Requires name and a non-empty alias. Repeated host template IDs are removed. The template stays configuration-only until pushed live with centreon_poller_apply. Writes to Centreon.",
+    "description": "Define a new service template, a reusable preset that services and other service templates inherit checks, macros, and settings from, with a name and an alias plus an optional check command and arguments, a parent service template (serviceTemplateID), the host templates it is linked to (hostTemplates), service categories, macros, and a comment (on-premises Centreon only), and return its numeric ID. Use this when rolling out a new template; to change one use centreon_service_template_update, to put existing services on it use serviceTemplateID of centreon_service_update, to create a service from it use centreon_service_create, and to find templates use centreon_service_template_list. Requires name and a non-empty alias. Repeated host template IDs are removed. The template stays configuration-only until pushed live with centreon_poller_apply. Writes to Centreon.",
     "annotations": {
       "title": "Create service template",
       "readOnlyHint": false,
@@ -3536,6 +3738,10 @@
         "checkCommandID": {
           "description": "Check command ID",
           "type": "integer"
+        },
+        "comment": {
+          "description": "Comment on the template. On-premises Centreon only: Centreon Cloud refuses the call",
+          "type": "string"
         },
         "hostTemplates": {
           "description": "Host template IDs this service template is linked to. Repeated IDs are removed",
@@ -3693,7 +3899,7 @@
   {
     "name": "centreon_service_template_update",
     "title": "",
-    "description": "Modify selected fields of an existing service template such as name, alias, check command and arguments, check period, check intervals, parent service template, linked host templates, or service categories, leaving unspecified fields untouched, and add, change, or remove its custom macros with setMacros and removeMacros. serviceTemplateID replaces the parent service template (find IDs with centreon_service_template_list) and cannot remove it. hostTemplates replaces the host templates it is linked to with the given IDs, an empty list detaches all of them, and repeated IDs are removed. serviceCategories replaces the categories you can see with the given service category IDs. Use this to edit a template created with centreon_service_template_create; to create one use that tool and to remove one use centreon_service_template_delete. Requires id, applies a partial update, and the change stays configuration-only until pushed live with centreon_poller_apply. Macro edits are merged into the macros defined directly on the template, so untouched macros and stored passwords are kept: setMacros matches names case-insensitively and needs a value only for a new macro or a new password, and removeMacros ignores a name that is not a direct macro (it may be inherited from a parent service template). Centreon does not keep a direct macro whose value and password flag equal the inherited one, nor a non-password direct macro with an empty value that the check command defines, and removing a direct macro makes the inherited value, if any, effective. Macro edits first read the template and then write its full macro set, so a concurrent edit made between the read and the write can be overwritten, and they need the per-template detail route, which the other fields do not. Destructive: the values it replaces cannot be restored. Writes to Centreon.",
+    "description": "Modify selected fields of an existing service template such as name, alias, comment (on-premises Centreon only), check command and arguments, check period, check intervals, parent service template, linked host templates, or service categories, leaving unspecified fields untouched, and add, change, or remove its custom macros with setMacros and removeMacros. serviceTemplateID replaces the parent service template (find IDs with centreon_service_template_list) and cannot remove it. hostTemplates replaces the host templates it is linked to with the given IDs, an empty list detaches all of them, and repeated IDs are removed. serviceCategories replaces the categories you can see with the given service category IDs. Use this to edit a template created with centreon_service_template_create; to create one use that tool and to remove one use centreon_service_template_delete. Requires id, applies a partial update, and the change stays configuration-only until pushed live with centreon_poller_apply. Macro edits are merged into the macros defined directly on the template, so untouched macros and stored passwords are kept: setMacros matches names case-insensitively and needs a value only for a new macro or a new password, and removeMacros ignores a name that is not a direct macro (it may be inherited from a parent service template). Centreon does not keep a direct macro whose value and password flag equal the inherited one, nor a non-password direct macro with an empty value that the check command defines, and removing a direct macro makes the inherited value, if any, effective. Macro edits first read the template and then write its full macro set, so a concurrent edit made between the read and the write can be overwritten, and they need the per-template detail route, which the other fields do not. Destructive: the values it replaces cannot be restored. Writes to Centreon.",
     "annotations": {
       "title": "Update service template",
       "readOnlyHint": false,
@@ -3733,6 +3939,13 @@
           "type": [
             "null",
             "integer"
+          ]
+        },
+        "comment": {
+          "description": "Comment on the template, replacing the current one; an empty string clears it. On-premises Centreon only: Centreon Cloud refuses the call",
+          "type": [
+            "null",
+            "string"
           ]
         },
         "hostTemplates": {
