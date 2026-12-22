@@ -311,8 +311,9 @@ var sweepSchemaKeywords = []string{"type", "description", "properties", "require
 // argument.
 //
 // The command and connector tools read /platform/versions first, and no scripted
-// kind is a version, so here they never get past the version check;
-// TestCommandTools_ErrorNeverEchoesCredentialOn2610 covers their own requests.
+// kind is a 26.10 version. So update, duplicate and delete never send their own
+// request here, and the others send only the request for a server before 26.10.
+// TestCommandTools_ErrorNeverEchoesCredentialOn2610 covers what they send to 26.10.
 //
 // It does not cover: records the centreon client emits through its own logger
 // (the sweep client has none); a third or later request in one call, which gets
