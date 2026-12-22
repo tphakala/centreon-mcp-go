@@ -155,7 +155,7 @@
           "type": "integer"
         },
         "search": {
-          "description": "Filter by comment (like match)",
+          "description": "Filter by comment (like match). Use a part without double quotes or line breaks, because Centreon changes both when it stores a comment",
           "type": "string"
         }
       },
@@ -434,7 +434,7 @@
   {
     "name": "centreon_downtime_cancel",
     "title": "",
-    "description": "Cancel one scheduled maintenance window by its numeric downtime ID, ending the notification suppression it applied. Use this to remove a single window; cancel every window on a host with centreon_downtime_host_cancel or every window on a service with centreon_downtime_service_cancel, and schedule a new window with centreon_downtime_host_create or centreon_downtime_service_create. This is also how a metaservice downtime is cancelled: find its ID by searching centreon_downtime_list for its comment. Removes the identified downtime. Destructive: the cancelled downtime cannot be restored, only scheduled again. Writes to Centreon.",
+    "description": "Cancel one scheduled maintenance window by its numeric downtime ID, ending the notification suppression it applied. Use this to remove a single window; cancel every window on a host with centreon_downtime_host_cancel or every window on a service with centreon_downtime_service_cancel, and schedule a new window with centreon_downtime_host_create or centreon_downtime_service_create. This is also how a metaservice downtime is cancelled: search centreon_downtime_list for its comment and check the times, because other downtimes can have the same comment, and the host_id and service_id of a metaservice downtime are internal to Centreon and do not match its id. If that does not single out one downtime, ask the operator. Removes the identified downtime. Destructive: the cancelled downtime cannot be restored, only scheduled again. Writes to Centreon.",
     "annotations": {
       "title": "Cancel downtime",
       "readOnlyHint": false,
@@ -589,7 +589,7 @@
           "type": "integer"
         },
         "search": {
-          "description": "Filter by comment (like match)",
+          "description": "Filter by comment (like match). Use a part without double quotes or line breaks, because Centreon changes both when it stores a comment",
           "type": "string"
         }
       },
@@ -623,7 +623,7 @@
           "type": "integer"
         },
         "search": {
-          "description": "Filter by host name or comment (like match on either)",
+          "description": "Filter by host name or comment (like match on either). Use a part without double quotes or line breaks, because Centreon changes both when it stores a comment",
           "type": "string"
         }
       },
@@ -743,7 +743,7 @@
           "type": "integer"
         },
         "search": {
-          "description": "Filter by comment (like match)",
+          "description": "Filter by comment (like match). Use a part without double quotes or line breaks, because Centreon changes both when it stores a comment",
           "type": "string"
         },
         "serviceID": {
@@ -2356,7 +2356,7 @@
   {
     "name": "centreon_monitoring_resource_lookup",
     "title": "",
-    "description": "Look up the exact names that the group, category, and severity filters of centreon_monitoring_resource_list and centreon_monitoring_resource_count take, limited to those a monitored resource uses. Set filter to the input you want names for (hostGroups, serviceGroups, hostCategories, serviceCategories, hostSeverities, or serviceSeverities) and pass a returned name to that same input; set it to serviceNames for the distinct names of the monitored services, which go into the search input. For the stored configuration of these objects, unused ones included, use centreon_host_group_list, centreon_service_group_list, centreon_host_category_list, centreon_service_category_list, centreon_host_severity_list, or centreon_service_severity_list; saved user filters are a different thing, see centreon_user_filter_list. Centreon leaves out a severity that has no icon. Supports name search and pagination (page 1, limit 30, max 100). Read-only.",
+    "description": "Look up the exact names that the group, category, and severity filters of centreon_monitoring_resource_list and centreon_monitoring_resource_count take, limited to those a monitored resource uses. Set filter to the input you want names for (hostGroups, serviceGroups, hostCategories, serviceCategories, hostSeverities, or serviceSeverities) and pass a returned name to that same input; set it to serviceNames for the distinct names of the monitored services, which go into the search input, where a name also matches every longer name that contains it. For the stored configuration of these objects, unused ones included, use centreon_host_group_list, centreon_service_group_list, centreon_host_category_list, centreon_service_category_list, centreon_host_severity_list, or centreon_service_severity_list; saved user filters are a different thing, see centreon_user_filter_list. Centreon leaves out a severity that has no icon. Supports name search and pagination (page 1, limit 30, max 100). Read-only.",
     "annotations": {
       "title": "Look up resource filter names",
       "readOnlyHint": true,
@@ -2833,7 +2833,7 @@
   {
     "name": "centreon_resource_downtime",
     "title": "",
-    "description": "Schedule a maintenance downtime window on a monitored host, service, or metaservice to suppress its alerts and notifications between an RFC3339 start and end time, identifying the resource by type (host, service, or metaservice) and id, plus the parent host id for a service. Use this for planned maintenance; use centreon_resource_acknowledge to silence an unplanned problem that is already active. A host gets the downtime alone unless withServices is true, which also schedules it on every service of the host and is refused for any other type. Fixed downtime covers the whole window while flexible downtime starts on the first problem and runs for the given duration. Centreon reports success even when it skips a resource the user may not act on, or leaves out the services because the user may not act on services, so confirm with centreon_downtime_list. Cancel a host or service downtime with centreon_downtime_host_cancel or centreon_downtime_service_cancel. For a metaservice, and for the services included by withServices, whose separate downtimes centreon_downtime_host_cancel leaves in place, find the IDs in centreon_downtime_list by the comment and cancel each with centreon_downtime_cancel. Writes to Centreon.",
+    "description": "Schedule a maintenance downtime window on a monitored host, service, or metaservice to suppress its alerts and notifications between an RFC3339 start and end time, identifying the resource by type (host, service, or metaservice) and id, plus the parent host id for a service. Use this for planned maintenance; use centreon_resource_acknowledge to silence an unplanned problem that is already active. A host gets the downtime alone unless withServices is true, which also schedules it on every service of the host and is refused for any other type. Fixed downtime covers the whole window while flexible downtime starts on the first problem and runs for the given duration. Centreon reports success even when it skips a resource the user may not act on, or leaves out the services because the user may not act on services, so confirm with centreon_downtime_list. Cancel a host or service downtime with centreon_downtime_host_cancel or centreon_downtime_service_cancel. For a metaservice, and for the services included by withServices, whose separate downtimes centreon_downtime_host_cancel leaves in place, search centreon_downtime_list for the comment and cancel each match by its ID with centreon_downtime_cancel. Other downtimes can have the same comment, so check the times first and, for the services of a host, the host_id; for a metaservice both host_id and service_id are internal to Centreon and do not match its id. Writes to Centreon.",
     "annotations": {
       "title": "Schedule resource downtime",
       "readOnlyHint": false,

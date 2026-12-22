@@ -27,7 +27,7 @@ func RegisterDowntimeTools(s *policy.Registrar, client *centreon.Client, logger 
 
 	addTool(s, policy.Delete, &mcp.Tool{
 		Name:        "centreon_downtime_cancel",
-		Description: "Cancel one scheduled maintenance window by its numeric downtime ID, ending the notification suppression it applied. Use this to remove a single window; cancel every window on a host with centreon_downtime_host_cancel or every window on a service with centreon_downtime_service_cancel, and schedule a new window with centreon_downtime_host_create or centreon_downtime_service_create. This is also how a metaservice downtime is cancelled: find its ID by searching centreon_downtime_list for its comment. Removes the identified downtime. Destructive: the cancelled downtime cannot be restored, only scheduled again. Writes to Centreon.",
+		Description: "Cancel one scheduled maintenance window by its numeric downtime ID, ending the notification suppression it applied. Use this to remove a single window; cancel every window on a host with centreon_downtime_host_cancel or every window on a service with centreon_downtime_service_cancel, and schedule a new window with centreon_downtime_host_create or centreon_downtime_service_create. This is also how a metaservice downtime is cancelled: search centreon_downtime_list for its comment and check the times, because other downtimes can have the same comment, and the host_id and service_id of a metaservice downtime are internal to Centreon and do not match its id. If that does not single out one downtime, ask the operator. Removes the identified downtime. Destructive: the cancelled downtime cannot be restored, only scheduled again. Writes to Centreon.",
 		Annotations: deleteTool("Cancel downtime"),
 	}, downtimeCancelHandler(client, logger))
 
@@ -72,7 +72,7 @@ func RegisterDowntimeTools(s *policy.Registrar, client *centreon.Client, logger 
 type DowntimeListInput struct {
 	Page   int    `json:"page,omitempty"   jsonschema:"Page number (default 1)"`
 	Limit  int    `json:"limit,omitempty"  jsonschema:"Results per page (default 30, max 100)"`
-	Search string `json:"search,omitempty" jsonschema:"Filter by host name or comment (like match on either)"`
+	Search string `json:"search,omitempty" jsonschema:"Filter by host name or comment (like match on either). Use a part without double quotes or line breaks, because Centreon changes both when it stores a comment"`
 }
 
 // HostDowntimeListInput is the input for the centreon_downtime_host_list tool.

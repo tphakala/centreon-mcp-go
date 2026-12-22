@@ -131,7 +131,7 @@ type ListInput struct {
 type CommentListInput struct {
 	Page   int    `json:"page,omitempty"   jsonschema:"Page number (default 1)"`
 	Limit  int    `json:"limit,omitempty"  jsonschema:"Results per page (default 30, max 100)"`
-	Search string `json:"search,omitempty" jsonschema:"Filter by comment (like match)"`
+	Search string `json:"search,omitempty" jsonschema:"Filter by comment (like match). Use a part without double quotes or line breaks, because Centreon changes both when it stores a comment"`
 }
 
 // MonitoringListInput is the input for the host and service monitoring list tools,
