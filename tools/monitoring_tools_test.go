@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -402,6 +403,33 @@ func TestMonitoringResourceCount_RefusesUnknownFilterValues(t *testing.T) {
 				if text := textOf(t, res); !strings.Contains(text, part) {
 					t.Errorf("error %q lacks %q", text, part)
 				}
+			}
+		})
+	}
+}
+
+// TestResourceFilterInput_OfferedValuesAreAccepted pins that every value the schema
+// text offers for a checked filter passes the check and is sent, so a value missing
+// from an allowed list cannot refuse a valid call.
+func TestResourceFilterInput_OfferedValuesAreAccepted(t *testing.T) {
+	for field, param := range map[string]string{"Statuses": "statuses", "StatusTypes": "status_types", "States": "states"} {
+		t.Run(field, func(t *testing.T) {
+			f, _ := reflect.TypeFor[ResourceFilterInput]().FieldByName(field)
+			_, list, ok := strings.Cut(f.Tag.Get("jsonschema"), "Allowed: ")
+			if !ok {
+				t.Fatalf("schema text %q names no allowed values", f.Tag.Get("jsonschema"))
+			}
+			list, _, _ = strings.Cut(list, ".")
+			offered := strings.Split(list, ", ")
+
+			var in ResourceFilterInput
+			reflect.ValueOf(&in).Elem().FieldByName(field).Set(reflect.ValueOf(offered))
+			opts, err := buildResourceFilterOptions(&in)
+			if err != nil {
+				t.Fatalf("an offered value was refused: %v", err)
+			}
+			if got := applyOpts(opts).ArrayFilters[param]; !slices.Equal(got, offered) {
+				t.Errorf("%s = %v, want %v", param, got, offered)
 			}
 		})
 	}
