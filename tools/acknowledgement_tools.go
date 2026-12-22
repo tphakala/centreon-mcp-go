@@ -26,7 +26,7 @@ func RegisterAcknowledgementTools(s *policy.Registrar, client *centreon.Client, 
 
 	addTool(s, policy.Read, &mcp.Tool{
 		Name:        "centreon_acknowledgement_host_list",
-		Description: "List the acknowledgements recorded for one host, identified by the required hostID. Use this to inspect a single host; for a service on that host use centreon_acknowledgement_service_list, and for every acknowledgement on the platform use centreon_acknowledgement_list. Supports page (default 1) and limit (default 30, max 100) but no search, which Centreon refuses for a single host; to search by comment use centreon_acknowledgement_list. Read-only.",
+		Description: "List the acknowledgements recorded for one host itself, identified by the required hostID; those of its services are not included. Use this to inspect a single host; for a service on that host use centreon_acknowledgement_service_list, and for every acknowledgement on the platform use centreon_acknowledgement_list. Supports page (default 1) and limit (default 30, max 100) but no search, which Centreon refuses for a single host; to search by comment use centreon_acknowledgement_list. Read-only.",
 		Annotations: readOnlyTool("List host acknowledgements"),
 	}, acknowledgementHostListHandler(client, logger))
 
@@ -38,19 +38,19 @@ func RegisterAcknowledgementTools(s *policy.Registrar, client *centreon.Client, 
 
 	addTool(s, policy.Write, &mcp.Tool{
 		Name:        "centreon_acknowledgement_host_create",
-		Description: "Acknowledge a down or unreachable host, identified by hostID, so Centreon marks the problem as handled and stops resending notifications for it. Use this for a host-level problem; to acknowledge a single failing service use centreon_acknowledgement_service_create, and to clear an existing host acknowledgement use centreon_acknowledgement_host_cancel. Requires hostID and a comment; optional flags set sticky (stays until recovery), notify contacts, persistent comment, and withServices to also acknowledge every service on the host. Writes to Centreon.",
+		Description: "Acknowledge a down or unreachable host, identified by hostID, so Centreon marks the problem as handled and stops resending notifications for it. Use this for a host-level problem; to acknowledge a single failing service use centreon_acknowledgement_service_create, and to clear an existing host acknowledgement use centreon_acknowledgement_host_cancel, which leaves those of the services in place. Requires hostID and a comment; optional flags set sticky (stays until recovery), notify contacts, persistent comment, and withServices to also acknowledge every service on the host. Writes to Centreon.",
 		Annotations: createTool("Acknowledge host problem"),
 	}, acknowledgementHostCreateHandler(client, logger))
 
 	addTool(s, policy.Write, &mcp.Tool{
 		Name:        "centreon_acknowledgement_service_create",
-		Description: "Acknowledge a warning, critical, or unknown service on a host, identified by hostID and serviceID, so Centreon marks the problem as handled and stops resending its notifications. Use this for a single service; to acknowledge the whole host use centreon_acknowledgement_host_create, and to clear an existing service acknowledgement use centreon_acknowledgement_service_cancel. Requires hostID, serviceID, and a comment; optional flags set sticky (stays until recovery), notify contacts, and persistent comment. Writes to Centreon.",
+		Description: "Acknowledge a warning, critical, or unknown service on a host, identified by hostID and serviceID, so Centreon marks the problem as handled and stops resending its notifications. Use this for a single service; to acknowledge the host itself, or with withServices also every service on it, use centreon_acknowledgement_host_create, and to clear an existing service acknowledgement use centreon_acknowledgement_service_cancel. Requires hostID, serviceID, and a comment; optional flags set sticky (stays until recovery), notify contacts, and persistent comment. Writes to Centreon.",
 		Annotations: createTool("Acknowledge service problem"),
 	}, acknowledgementServiceCreateHandler(client, logger))
 
 	addTool(s, policy.Delete, &mcp.Tool{
 		Name:        "centreon_acknowledgement_host_cancel",
-		Description: "Remove the current acknowledgement from a host, identified by hostID, which re-enables normal problem notifications while the host is still down or unreachable. Use this to reverse centreon_acknowledgement_host_create; to clear a service acknowledgement instead use centreon_acknowledgement_service_cancel. Requires only hostID and takes no comment. Destructive: the removed acknowledgement cannot be restored, only created again. Writes to Centreon.",
+		Description: "Remove the current acknowledgement from a host, identified by hostID, which re-enables normal problem notifications while the host is still down or unreachable. The acknowledgements of its services stay in place, also those made together with the host through withServices; to remove those of every service as well, including ones made separately, use centreon_resource_acknowledgement_cancel with withServices. Use this to reverse centreon_acknowledgement_host_create for the host alone; to clear a service acknowledgement instead use centreon_acknowledgement_service_cancel. Requires only hostID and takes no comment. Destructive: the removed acknowledgement cannot be restored, only created again. Writes to Centreon.",
 		Annotations: deleteTool("Cancel host acknowledgement"),
 	}, acknowledgementHostCancelHandler(client, logger))
 
@@ -156,7 +156,7 @@ func acknowledgementHostCreateHandler(client *centreon.Client, logger *slog.Logg
 			res, anyVal := errorResult("failed to create acknowledgement for host %d: %s", in.HostID, reason)
 			return res, anyVal, nil
 		}
-		res, anyVal := successResult(logger, "centreon_acknowledgement_host_create", "Acknowledgement created for host %d", in.HostID)
+		res, anyVal := successResult(logger, "centreon_acknowledgement_host_create", "Centreon accepted the request to acknowledge host %d%s", in.HostID, servicesNote(resourceTypeHost, in.WithServices))
 		return res, anyVal, nil
 	}
 }
@@ -176,7 +176,7 @@ func acknowledgementServiceCreateHandler(client *centreon.Client, logger *slog.L
 			res, anyVal := errorResult("failed to create acknowledgement for service (host=%d, service=%d): %s", in.HostID, in.ServiceID, reason)
 			return res, anyVal, nil
 		}
-		res, anyVal := successResult(logger, "centreon_acknowledgement_service_create", "Acknowledgement created for service %d on host %d", in.ServiceID, in.HostID)
+		res, anyVal := successResult(logger, "centreon_acknowledgement_service_create", "Centreon accepted the request to acknowledge service %d on host %d", in.ServiceID, in.HostID)
 		return res, anyVal, nil
 	}
 }
@@ -190,7 +190,7 @@ func acknowledgementHostCancelHandler(client *centreon.Client, logger *slog.Logg
 			res, anyVal := errorResult("failed to cancel acknowledgement for host %d: %s", in.HostID, reason)
 			return res, anyVal, nil
 		}
-		res, anyVal := successResult(logger, "centreon_acknowledgement_host_cancel", "Acknowledgement cancelled for host %d", in.HostID)
+		res, anyVal := successResult(logger, "centreon_acknowledgement_host_cancel", "Centreon accepted the request to remove the acknowledgement of host %d itself; those of its services stay in place", in.HostID)
 		return res, anyVal, nil
 	}
 }
@@ -204,7 +204,7 @@ func acknowledgementServiceCancelHandler(client *centreon.Client, logger *slog.L
 			res, anyVal := errorResult("failed to cancel acknowledgement for service (host=%d, service=%d): %s", in.HostID, in.ServiceID, reason)
 			return res, anyVal, nil
 		}
-		res, anyVal := successResult(logger, "centreon_acknowledgement_service_cancel", "Acknowledgement cancelled for service %d on host %d", in.ServiceID, in.HostID)
+		res, anyVal := successResult(logger, "centreon_acknowledgement_service_cancel", "Centreon accepted the request to remove the acknowledgement of service %d on host %d", in.ServiceID, in.HostID)
 		return res, anyVal, nil
 	}
 }

@@ -31,7 +31,7 @@ const (
 		"centreon_resource_* for bulk live-resource operations (acknowledge, remove an acknowledgement, downtime, comment, force check, submit result); " +
 		"centreon_downtime_* and centreon_acknowledgement_* for per-resource downtime and acknowledgement management; " +
 		"centreon_host_* and centreon_service_* for stored configuration of hosts, services, groups, categories, severities, and templates; " +
-		"centreon_server_list, centreon_command_list, centreon_command_create, and centreon_time_period_* for infrastructure objects; " +
+		"centreon_server_list, centreon_connector_list, centreon_command_*, and centreon_time_period_* for infrastructure objects; " +
 		"centreon_poller_apply and centreon_poller_apply_all to push saved configuration to pollers; " +
 		"centreon_user_*, centreon_contact_*, and centreon_user_filter_* for users and contacts; " +
 		"centreon_notification_policy_* for notification policies."
@@ -42,7 +42,7 @@ const (
 		"centreon_platform_status for aggregate platform health and centreon_connection_test for connectivity; " +
 		"centreon_downtime_* and centreon_acknowledgement_* for per-resource downtimes and acknowledgements; " +
 		"centreon_host_* and centreon_service_* for stored configuration of hosts, services, groups, categories, severities, and templates; " +
-		"centreon_server_list, centreon_command_list, and centreon_time_period_* for infrastructure objects; " +
+		"centreon_server_list, centreon_connector_list, centreon_command_*, and centreon_time_period_* for infrastructure objects; " +
 		"centreon_user_*, centreon_contact_*, and centreon_user_filter_* for users and contacts; " +
 		"centreon_notification_policy_* for notification policies."
 

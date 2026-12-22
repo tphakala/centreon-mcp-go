@@ -55,6 +55,12 @@ const (
 	respServerError                         // 500
 )
 
+// GET /platform/versions bodies of Centreon 25.10.20 and 26.10.2.
+const (
+	versions2510 = `{"web":{"version":"25.10.20","major":"25","minor":"10","fix":"20"},"modules":{},"widgets":{}}`
+	versions2610 = `{"web":{"version":"26.10.2","major":"26","minor":"10","fix":"2"},"modules":{},"widgets":{}}`
+)
+
 // sweepResponses lists every kind, in constant order. The grid is the product
 // of this list with itself.
 var sweepResponses = []sweepResponse{
@@ -79,12 +85,18 @@ func (r sweepResponse) String() string { return sweepResponseNames[r] }
 // because centreon_platform_status sends several requests at once.
 type scriptedRoundTripper struct {
 	first, rest sweepResponse
+	// versions, when set, answers GET /platform/versions outside the script and
+	// unrecorded, so a tool that checks the version first reaches its own request.
+	versions string
 
 	mu      sync.Mutex
 	methods []string
 }
 
 func (s *scriptedRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
+	if s.versions != "" && strings.HasSuffix(r.URL.Path, "/platform/versions") {
+		return jsonResponse(r, http.StatusOK, []byte(s.versions)), nil
+	}
 	s.mu.Lock()
 	s.methods = append(s.methods, r.Method)
 	kind := s.rest
@@ -209,10 +221,13 @@ func checkSweepFixtures(t *testing.T) {
 
 // sweepArgOverrides supplies argument values a handler validates before it calls
 // Centreon (resource type, lookup filter, RFC3339 times with end after start,
-// command type). Without them the call ends in a local validation error and the
-// sink under test never runs.
+// command type, ids to copy) or without which it has nothing to send (a command
+// update). Without them the call ends before a request and the sink under test
+// never runs.
 var sweepArgOverrides = map[string]map[string]any{
 	"centreon_command_create":                  {"type": "check"},
+	"centreon_command_duplicate":               {"ids": []any{1}},
+	"centreon_command_update":                  {"comment": "x"},
 	"centreon_downtime_host_create":            {"startTime": "2030-01-01T00:00:00Z", "endTime": "2030-01-01T01:00:00Z"},
 	"centreon_downtime_service_create":         {"startTime": "2030-01-01T00:00:00Z", "endTime": "2030-01-01T01:00:00Z"},
 	"centreon_monitoring_resource_lookup":      {"filter": "hostGroups"},
@@ -295,6 +310,11 @@ var sweepSchemaKeywords = []string{"type", "description", "properties", "require
 // request-method sequence, the sites behind a later request or an optional
 // argument.
 //
+// The command and connector tools read /platform/versions first, and no scripted
+// kind is a 26.10 version. So update, duplicate and delete never send their own
+// request here, and the others send only the request for a server before 26.10.
+// TestCommandTools_ErrorNeverEchoesCredentialOn2610 covers what they send to 26.10.
+//
 // It does not cover: records the centreon client emits through its own logger
 // (the sweep client has none); a third or later request in one call, which gets
 // the same scripted answer as the second; optional arguments without a
@@ -318,6 +338,38 @@ func TestAllTools_ErrorNeverEchoesCredential(t *testing.T) {
 	}
 }
 
+// commandToolMethods is the request each tool behind the version check sends on
+// Centreon 26.10.
+var commandToolMethods = map[string]string{
+	"centreon_command_list":      http.MethodGet,
+	"centreon_command_get":       http.MethodGet,
+	"centreon_command_create":    http.MethodPost,
+	"centreon_command_update":    http.MethodPatch,
+	"centreon_command_duplicate": http.MethodPost,
+	"centreon_command_delete":    http.MethodDelete,
+	"centreon_connector_list":    http.MethodGet,
+}
+
+// TestCommandTools_ErrorNeverEchoesCredentialOn2610 is the sweep for the command
+// and connector tools on 26.10, a version no kind of the grid reports: each error
+// kind answers the tool's own request, whose method it pins.
+func TestCommandTools_ErrorNeverEchoesCredentialOn2610(t *testing.T) {
+	for _, kind := range sweepResponses {
+		if kind == respOKEmpty {
+			continue
+		}
+		ss := sweepSessionOver(t, &scriptedRoundTripper{first: kind, rest: kind, versions: versions2610})
+		for name, method := range commandToolMethods {
+			t.Run(kind.String()+"/"+name, func(t *testing.T) {
+				methods, _ := callSweepTool(t, ss, name, sweepArgs(t, ss.tools[name]), true)
+				if !slices.Equal(methods, []string{method}) {
+					t.Errorf("request methods %v, want [%s]", methods, method)
+				}
+			})
+		}
+	}
+}
+
 // sweepSession is a connected MCP session over a fresh client and server whose
 // transport scripts the given responses.
 type sweepSession struct {
@@ -331,7 +383,12 @@ type sweepSession struct {
 // on another's request history.
 func newSweepSession(t *testing.T, first, rest sweepResponse) *sweepSession {
 	t.Helper()
-	rt := &scriptedRoundTripper{first: first, rest: rest}
+	return sweepSessionOver(t, &scriptedRoundTripper{first: first, rest: rest})
+}
+
+// sweepSessionOver is newSweepSession over a transport the caller scripts.
+func sweepSessionOver(t *testing.T, rt *scriptedRoundTripper) *sweepSession {
+	t.Helper()
 	logs := &bytes.Buffer{}
 	logger := slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	s := newToolServer("leak-sweep", newSweepClient(t, rt), logger, "https://display.example.com", false)

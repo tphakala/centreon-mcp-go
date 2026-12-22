@@ -74,7 +74,23 @@ func (r *opRecorder) requests() []recordedOp {
 	return slices.Clone(r.seen)
 }
 
-func TestResourceOperationTools_TypeValidation(t *testing.T) {
+// resourceTool is one tool of TestResourceOperationTools_ResourceValidation: the
+// request path it uses, the start of its success text and the arguments it needs
+// next to the resource.
+type resourceTool struct {
+	name    string
+	suffix  string
+	success string
+	extra   map[string]any
+}
+
+// TestResourceOperationTools_ResourceValidation pins which resources reach Centreon:
+// each type with the parent it needs. Any other type, and a service without its
+// host, is refused before a request is made. It also pins how each success text
+// starts: with Centreon accepting the request, because Centreon answers success for a
+// resource it skipped. A submitted result is the exception: Centreon refuses that one
+// when it cannot find the resource.
+func TestResourceOperationTools_ResourceValidation(t *testing.T) {
 	rec := &opRecorder{}
 	fake := httptest.NewServer(rec)
 	defer fake.Close()
@@ -86,80 +102,85 @@ func TestResourceOperationTools_TypeValidation(t *testing.T) {
 	ctx := t.Context()
 	cs := registerAllSession(t, ctx, client, false)
 
-	tools := []struct {
-		name   string
-		suffix string
-		extra  map[string]any
-	}{
-		{"centreon_resource_acknowledge", "/monitoring/resources/acknowledge", map[string]any{"comment": "x"}},
-		{"centreon_resource_acknowledgement_cancel", "/monitoring/resources/acknowledgements", nil},
-		{"centreon_resource_downtime", "/monitoring/resources/downtime", map[string]any{
+	tools := []resourceTool{
+		{"centreon_resource_acknowledge", "/monitoring/resources/acknowledge", "Centreon accepted the request to acknowledge", map[string]any{"comment": "x"}},
+		{"centreon_resource_acknowledgement_cancel", "/monitoring/resources/acknowledgements", "Centreon accepted the request to remove any acknowledgement", nil},
+		{"centreon_resource_downtime", "/monitoring/resources/downtime", "Centreon accepted the request to schedule the downtime", map[string]any{
 			"comment": "x", "startTime": "2030-01-01T00:00:00Z", "endTime": "2030-01-01T01:00:00Z",
 		}},
-		{"centreon_resource_check", "/monitoring/resources/check", nil},
-		{"centreon_resource_submit", "/monitoring/resources/submit", map[string]any{"status": 0, "output": "x"}},
-		{"centreon_resource_comment", "/monitoring/resources/comments", map[string]any{"comment": "x"}},
+		{"centreon_resource_check", "/monitoring/resources/check", "Centreon accepted the request to check", nil},
+		{"centreon_resource_submit", "/monitoring/resources/submit", "Submitted check result", map[string]any{"status": 0, "output": "x"}},
+		{"centreon_resource_comment", "/monitoring/resources/comments", "Centreon accepted the comment", map[string]any{"comment": "x"}},
 	}
-	types := []struct {
-		value string
-		valid bool
+	resources := []struct {
+		name    string
+		typ     string
+		parent  int
+		refused string // in the error text; empty when the resource is accepted
 	}{
-		{"", false},
-		{"Host", false},
-		{"host", true},
-		{"service", true},
-		{"metaservice", true},
+		{"no type", "", 7, "invalid type"},
+		{"type in another case", "Host", 7, "invalid type"},
+		{"host", "host", 0, ""},
+		{"service", "service", 7, ""},
+		{"service without its host", "service", 0, "parentID"},
+		{"metaservice", "metaservice", 0, ""},
 	}
 
 	for _, tool := range tools {
-		for _, ty := range types {
-			t.Run(tool.name+"/type="+ty.value, func(t *testing.T) {
-				args := map[string]any{"type": ty.value, "id": 3, "parentID": 7}
-				for k, v := range tool.extra {
-					args[k] = v
+		for _, r := range resources {
+			t.Run(tool.name+"/"+r.name, func(t *testing.T) {
+				args := map[string]any{"type": r.typ, "id": 3}
+				if r.parent != 0 {
+					args["parentID"] = r.parent
 				}
+				maps.Copy(args, tool.extra)
 				rec.reset()
 				res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: tool.name, Arguments: args})
 				if err != nil {
 					t.Fatalf("CallTool returned a protocol error: %v", err)
 				}
 				got := rec.requests()
-				if ty.valid {
-					assertTypeAccepted(t, res, got, tool.suffix, ty.value)
+				if r.refused == "" {
+					assertResourceAccepted(t, res, got, &tool, r.typ, r.parent)
 				} else {
-					assertTypeRefused(t, res, got, ty.value)
+					assertResourceRefused(t, res, got, r.refused)
 				}
 			})
 		}
 	}
 }
 
-func assertTypeRefused(t *testing.T, res *mcp.CallToolResult, got []recordedOp, value string) {
+func assertResourceRefused(t *testing.T, res *mcp.CallToolResult, got []recordedOp, want string) {
 	t.Helper()
+	text := textOf(t, res)
 	if !res.IsError {
-		t.Fatalf("type %q: expected a tool error, got success %q", value, textOf(t, res))
+		t.Fatalf("expected a tool error, got success %q", text)
 	}
-	if text := textOf(t, res); !strings.Contains(text, "invalid type") {
-		t.Errorf("type %q: error text missing %q: %q", value, "invalid type", text)
+	if !strings.Contains(text, want) {
+		t.Errorf("error text missing %q: %q", want, text)
 	}
 	if len(got) != 0 {
-		t.Errorf("type %q: %d request(s) reached Centreon, want 0: %+v", value, len(got), got)
+		t.Errorf("%d request(s) reached Centreon, want 0: %+v", len(got), got)
 	}
 }
 
-func assertTypeAccepted(t *testing.T, res *mcp.CallToolResult, got []recordedOp, suffix, value string) {
+func assertResourceAccepted(t *testing.T, res *mcp.CallToolResult, got []recordedOp, tool *resourceTool, typ string, parent int) {
 	t.Helper()
+	text := textOf(t, res)
 	if res.IsError {
-		t.Fatalf("type %q: unexpected tool error %q", value, textOf(t, res))
+		t.Fatalf("unexpected tool error %q", text)
+	}
+	if !strings.HasPrefix(text, tool.success) {
+		t.Errorf("success text %q, want it to start with %q", text, tool.success)
 	}
 	if len(got) != 1 {
-		t.Fatalf("type %q: %d requests reached Centreon, want 1: %+v", value, len(got), got)
+		t.Fatalf("%d requests reached Centreon, want 1: %+v", len(got), got)
 	}
-	if !strings.HasSuffix(got[0].path, suffix) {
-		t.Errorf("type %q: request path %q, want suffix %q", value, got[0].path, suffix)
+	if !strings.HasSuffix(got[0].path, tool.suffix) {
+		t.Errorf("request path %q, want suffix %q", got[0].path, tool.suffix)
 	}
-	if got[0].typ != value || got[0].id != 3 || got[0].parent != 7 {
-		t.Errorf("resource on the wire = %s %d with parent %d, want %s 3 with parent 7", got[0].typ, got[0].id, got[0].parent, value)
+	if got[0].typ != typ || got[0].id != 3 || got[0].parent != parent {
+		t.Errorf("resource on the wire = %s %d with parent %d, want %s 3 with parent %d", got[0].typ, got[0].id, got[0].parent, typ, parent)
 	}
 }
 
@@ -202,9 +223,9 @@ func TestResourceOperationTools_WithServices(t *testing.T) {
 		{"cancel with services", cancel, map[string]any{"type": "host", "withServices": true}, map[string]any{"with_services": true}, "accepted the request to remove any acknowledgement of host 1 and its services"},
 		{"downtime default", downtime, map[string]any{"type": "host"}, map[string]any{"with_services": nil}, "accepted the request to schedule the downtime for host 1 without its services"},
 		{"downtime with services", downtime, map[string]any{"type": "host", "withServices": true}, map[string]any{"with_services": true}, "accepted the request to schedule the downtime for host 1 and its services"},
-		{"acknowledge service refused", ack, map[string]any{"type": "service", "withServices": true}, nil, refused},
+		{"acknowledge service refused", ack, map[string]any{"type": "service", "parentID": 7, "withServices": true}, nil, refused},
 		{"cancel metaservice refused", cancel, map[string]any{"type": "metaservice", "withServices": true}, nil, refused},
-		{"downtime service refused", downtime, map[string]any{"type": "service", "withServices": true}, nil, refused},
+		{"downtime service refused", downtime, map[string]any{"type": "service", "parentID": 7, "withServices": true}, nil, refused},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			args := map[string]any{"id": 1}

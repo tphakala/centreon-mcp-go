@@ -189,7 +189,7 @@ func TestCommandListHandler_TrailingBackslashSearchOn2610(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/platform/versions"):
-			_, _ = w.Write([]byte(`{"web":{"version":"26.10.2","major":"26","minor":"10","fix":"2"},"modules":{},"widgets":{}}`))
+			_, _ = w.Write([]byte(versions2610))
 		case strings.HasSuffix(r.URL.Path, "/configuration/commands"):
 			gotLk = r.URL.Query().Get("name[lk]")
 			_, _ = w.Write([]byte(`{"member":[],"totalItems":0}`))
@@ -232,7 +232,7 @@ func TestCommandCreateHandler_SendsBodyOn2510(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/platform/versions"):
-			_, _ = w.Write([]byte(`{"web":{"version":"25.10.20","major":"25","minor":"10","fix":"20"},"modules":{},"widgets":{}}`))
+			_, _ = w.Write([]byte(versions2510))
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/configuration/commands"):
 			raw, _ := io.ReadAll(r.Body)
 			if err := json.Unmarshal(raw, &gotBody); err != nil {
@@ -251,7 +251,7 @@ func TestCommandCreateHandler_SendsBodyOn2510(t *testing.T) {
 		t.Fatalf("new client: %v", err)
 	}
 	const line = "$USER1$/check_nrpe -H $HOSTADDRESS$"
-	in := CreateCommandInput{Name: "check_nrpe4", Type: "check", CommandLine: line, IsShell: true}
+	in := CreateCommandInput{Name: "check_nrpe4", Type: "check", CommandLine: line, IsShell: true, ConnectorID: 3}
 	res, _, err := commandCreateHandler(client, testLogger(t))(t.Context(), &mcp.CallToolRequest{}, in)
 	if err != nil {
 		t.Fatalf("handler returned error: %v", err)
@@ -264,6 +264,7 @@ func TestCommandCreateHandler_SendsBodyOn2510(t *testing.T) {
 		"type":         `2`,
 		"command_line": `"` + line + `"`,
 		"is_shell":     `true`,
+		"connector_id": `3`,
 	}
 	if len(gotBody) != len(want) {
 		t.Errorf("POST body keys = %v, want exactly %d keys", gotBody, len(want))
@@ -384,6 +385,219 @@ func TestCommandCreateHandlerFn_NeverLogsCommandLine(t *testing.T) {
 			}
 			if strings.Contains(logs.String(), secret) || strings.Contains(textOf(t, res), secret) {
 				t.Errorf("command line leaked: logs = %q, result = %q", logs.String(), textOf(t, res))
+			}
+		})
+	}
+}
+
+// commandFake is a fake Centreon that reports version and answers every commands
+// request with status and body, recording the last one.
+type commandFake struct {
+	version string
+	status  int
+	body    string
+
+	method, path string
+	sent         map[string]json.RawMessage
+	requests     int
+}
+
+func (f *commandFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if strings.HasSuffix(r.URL.Path, "/platform/versions") {
+		_, _ = w.Write([]byte(f.version))
+		return
+	}
+	f.requests++
+	f.method, f.path = r.Method, r.URL.Path
+	raw, _ := io.ReadAll(r.Body)
+	_ = json.Unmarshal(raw, &f.sent)
+	w.WriteHeader(f.status)
+	_, _ = w.Write([]byte(f.body))
+}
+
+// callCommandTool calls a command tool through a session against f and returns
+// the result and everything the tools logger wrote.
+func callCommandTool(t *testing.T, f *commandFake, tool string, args map[string]any) (res *mcp.CallToolResult, logged string) {
+	t.Helper()
+	if f.version == "" {
+		f.version = versions2610
+	}
+	srv := httptest.NewServer(f)
+	t.Cleanup(srv.Close)
+	client, err := centreon.NewClient(srv.URL, centreon.WithAPIToken("t"))
+	if err != nil {
+		t.Fatalf("new client: %v", err)
+	}
+	var logs strings.Builder
+	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	ctx := t.Context()
+	cs := connectServerSession(t, ctx, newToolServer("command-test", client, logger, "https://c.example.com", false))
+	res, err = cs.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
+	if err != nil {
+		t.Fatalf("protocol error: %v", err)
+	}
+	return res, logs.String()
+}
+
+// TestCommandUpdate_SendsSetFieldsAndReturnsStoredCommand pins that only the
+// fields the caller set are sent, that "" and 0 clear the comment and the
+// connector, that the stored command comes back fenced, and that the command line
+// reaches no log record.
+func TestCommandUpdate_SendsSetFieldsAndReturnsStoredCommand(t *testing.T) {
+	const secret = "s3cr3t-token"
+	f := &commandFake{status: http.StatusOK, body: `{"id":7,"name":"my_cmd","type":"Check","command_line":"run -p ` + secret + `","is_activated":true}`}
+	res, logged := callCommandTool(t, f, "centreon_command_update", map[string]any{
+		"id": 7, "name": "my cmd", "commandLine": "run -p " + secret, "comment": "", "connectorID": 0, "isShell": true, "isActivated": false,
+	})
+	if res.IsError {
+		t.Fatalf("unexpected tool error: %s", textOf(t, res))
+	}
+	if f.method != http.MethodPatch || !strings.HasSuffix(f.path, "/configuration/commands/7") {
+		t.Errorf("request = %s %s, want PATCH .../configuration/commands/7", f.method, f.path)
+	}
+	want := map[string]string{
+		"name": `"my cmd"`, "command_line": `"run -p ` + secret + `"`, "comment": `""`, "connector": `null`,
+		"is_shell_enabled": `true`, "is_activated": `false`,
+	}
+	if len(f.sent) != len(want) {
+		t.Errorf("PATCH body = %s, want exactly the keys of %v", f.sent, want)
+	}
+	for k, v := range want {
+		if got := string(f.sent[k]); got != v {
+			t.Errorf("PATCH %s = %s, want %s", k, got, v)
+		}
+	}
+	if got := fencedField(t, res, "name"); got != `"my_cmd"` {
+		t.Errorf("returned name = %s, want the stored name", got)
+	}
+	if !strings.Contains(logged, "centreon_command_update succeeded") || strings.Contains(logged, secret) {
+		t.Errorf("logs must record the update without the command line: %q", logged)
+	}
+}
+
+// TestCommandCreate_SendsConnectorAndCommentOn2610 pins the two fields a create
+// gained, in the form Centreon 26.10 takes them.
+func TestCommandCreate_SendsConnectorAndCommentOn2610(t *testing.T) {
+	f := &commandFake{status: http.StatusCreated, body: `{"id":8,"name":"c","type":"Check","command_line":"run","is_activated":true}`}
+	res, _ := callCommandTool(t, f, "centreon_command_create", map[string]any{
+		"name": "c", "type": "check", "commandLine": "run", "connectorID": 3, "comment": "why",
+	})
+	if res.IsError {
+		t.Fatalf("unexpected tool error: %s", textOf(t, res))
+	}
+	if connector, comment := string(f.sent["connector"]), string(f.sent["comment"]); connector != `"/api/configuration/connectors/3"` || comment != `"why"` {
+		t.Errorf("connector = %s, comment = %s, want the connector 3 and the comment", connector, comment)
+	}
+}
+
+// TestConnectorList_ReadsConnectors pins the collection behind the connector list,
+// whose IDs go into connectorID.
+func TestConnectorList_ReadsConnectors(t *testing.T) {
+	f := &commandFake{status: http.StatusOK, body: `{"member":[{"id":3,"name":"Perl Connector"}],"totalItems":1}`}
+	res, _ := callCommandTool(t, f, "centreon_connector_list", map[string]any{})
+	if res.IsError || !strings.HasSuffix(f.path, "/configuration/connectors") {
+		t.Errorf("path = %q, result = %s, want the connectors collection", f.path, textOf(t, res))
+	}
+}
+
+// TestCommandUpdate_NoFieldsSendsNothing pins that an update without a field to
+// change makes no request: Centreon rewrites the command on every PATCH, an empty
+// one included, and clears the descriptions of its arguments and macros.
+func TestCommandUpdate_NoFieldsSendsNothing(t *testing.T) {
+	f := &commandFake{status: http.StatusOK, body: `{"id":7,"name":"c","type":"Check","command_line":"run","is_activated":true}`}
+	res, _ := callCommandTool(t, f, "centreon_command_update", map[string]any{"id": 7})
+	if text := textOf(t, res); res.IsError || text != "No changes for command 7" {
+		t.Errorf("IsError = %v, text = %q, want the no-change result", res.IsError, text)
+	}
+	if f.requests != 0 {
+		t.Errorf("%d commands requests, want none", f.requests)
+	}
+}
+
+// TestCommandWrites_ErrorHints pins the text a caller gets when Centreon refuses a
+// command write: which object is missing, why a value was refused, and that an
+// older Centreon is a version problem that sends no commands request. Centreon's
+// own message stays out.
+func TestCommandWrites_ErrorHints(t *testing.T) {
+	const serverText = "server words"
+	body := `{"code":0,"message":"` + serverText + `"}`
+	for _, tc := range []struct {
+		name string
+		fake commandFake
+		tool string
+		args map[string]any
+		want string
+	}{
+		{"update missing command", commandFake{status: http.StatusNotFound, body: body}, "centreon_command_update", map[string]any{"id": 7, "comment": "c"}, "resource not found"},
+		{"update missing connector or command", commandFake{status: http.StatusNotFound, body: body}, "centreon_command_update", map[string]any{"id": 7, "connectorID": 3}, "the command or the connector in connectorID does not exist"},
+		{"update refused value", commandFake{status: http.StatusBadRequest, body: body}, "centreon_command_update", map[string]any{"id": 7, "comment": "c"}, "and most changes to a command from a monitoring connector"},
+		{"update name taken", commandFake{status: http.StatusConflict, body: body}, "centreon_command_update", map[string]any{"id": 7, "name": "x"}, "may already exist"},
+		{"create name taken", commandFake{status: http.StatusConflict, body: body}, "centreon_command_create", map[string]any{"name": "c", "type": "check", "commandLine": "run"}, "(HTTP 409); a command with this name may already exist"},
+		{"create conflict with connector", commandFake{status: http.StatusConflict, body: body}, "centreon_command_create", map[string]any{"name": "c", "type": "check", "commandLine": "run", "connectorID": 3}, "may already exist, or the connector in connectorID may not exist"},
+		{"create missing connector", commandFake{status: http.StatusNotFound, body: body}, "centreon_command_create", map[string]any{"name": "c", "type": "check", "commandLine": "run", "connectorID": 3}, "(HTTP 404); the connector in connectorID may not exist"},
+		{"create without connector answered with 404", commandFake{status: http.StatusNotFound, body: body}, "centreon_command_create", map[string]any{"name": "c", "type": "check", "commandLine": "run"}, "(HTTP 404)"},
+		{"create negative connector", commandFake{}, "centreon_command_create", map[string]any{"name": "c", "type": "check", "commandLine": "run", "connectorID": -1}, "connectorID must not be negative"},
+		{"update negative connector", commandFake{}, "centreon_command_update", map[string]any{"id": 7, "connectorID": -1}, "connectorID must not be negative"},
+		{"update on 25.10", commandFake{version: versions2510}, "centreon_command_update", map[string]any{"id": 7, "comment": "c"}, "newer Centreon version (26.10 or later)"},
+		{"delete from monitoring connector", commandFake{status: http.StatusBadRequest, body: body}, "centreon_command_delete", map[string]any{"id": 7}, "refuses to delete a command from a monitoring connector"},
+		{"create comment on 25.10", commandFake{version: versions2510}, "centreon_command_create", map[string]any{"name": "c", "type": "check", "commandLine": "run", "comment": "c"}, "newer Centreon version (26.10 or later)"},
+		{"delete route missing", commandFake{status: http.StatusNotFound, body: `{"code":0,"message":"No route found for ` + serverText + `"}`}, "centreon_command_delete", map[string]any{"id": 7}, "API route not present"},
+		{"duplicate on 25.10", commandFake{version: versions2510}, "centreon_command_duplicate", map[string]any{"ids": []int{7}}, "newer Centreon version (26.10 or later)"},
+		{"duplicate refused", commandFake{status: http.StatusForbidden, body: body}, "centreon_command_duplicate", map[string]any{"ids": []int{7}}, "centreon API error (HTTP 403)"},
+		{"duplicate without ids", commandFake{}, "centreon_command_duplicate", map[string]any{"ids": []int{}}, "at least one command ID"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res, logged := callCommandTool(t, &tc.fake, tc.tool, tc.args)
+			text := textOf(t, res)
+			if !res.IsError || !strings.Contains(text, tc.want) {
+				t.Errorf("IsError = %v, text = %q, want an error with %q", res.IsError, text, tc.want)
+			}
+			if _, given := tc.args["connectorID"]; !given && tc.tool == "centreon_command_create" && strings.Contains(text, "connectorID") {
+				t.Errorf("text = %q names a connector that was not given", text)
+			}
+			if strings.Contains(text, serverText) || strings.Contains(logged, serverText) {
+				t.Errorf("Centreon's message leaked: text = %q, logs = %q", text, logged)
+			}
+			if tc.fake.status == 0 && tc.fake.requests != 0 {
+				t.Errorf("%d commands requests, want none", tc.fake.requests)
+			}
+		})
+	}
+}
+
+// TestCommandDuplicate_ReportsCopiesAndFailures pins the result of a duplicate:
+// copies and failures both arrive, inside the fence, the call is an error only
+// when nothing was copied, and Centreon's messages are not logged.
+func TestCommandDuplicate_ReportsCopiesAndFailures(t *testing.T) {
+	const (
+		copied  = `{"command":"/centreon/api/latest/configuration/commands/12","status":204,"message":"Command duplicated successfully"}`
+		missing = `{"command":null,"status":404,"message":"Command with ID 9 not found"}`
+	)
+	for _, tc := range []struct {
+		name, body   string
+		wantError    bool
+		wantCopies   string
+		wantFailures string
+	}{
+		{"all copied", `[` + copied + `]`, false, `[{"id":12,"href":"/centreon/api/latest/configuration/commands/12"}]`, `[]`},
+		{"some copied", `[` + copied + `,` + missing + `]`, false, `[{"id":12,"href":"/centreon/api/latest/configuration/commands/12"}]`, `[{"status":404,"message":"Command with ID 9 not found"}]`},
+		{"none copied", `[` + missing + `]`, true, `[]`, `[{"status":404,"message":"Command with ID 9 not found"}]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &commandFake{status: http.StatusOK, body: tc.body}
+			res, logged := callCommandTool(t, f, "centreon_command_duplicate", map[string]any{"ids": []int{7, 9}})
+			if res.IsError != tc.wantError {
+				t.Errorf("IsError = %v, want %v", res.IsError, tc.wantError)
+			}
+			if got := fencedField(t, res, "copies"); got != tc.wantCopies {
+				t.Errorf("copies = %s, want %s", got, tc.wantCopies)
+			}
+			if got := fencedField(t, res, "failures"); got != tc.wantFailures {
+				t.Errorf("failures = %s, want %s", got, tc.wantFailures)
+			}
+			if strings.Contains(logged, "not found") {
+				t.Errorf("Centreon's message was logged: %q", logged)
 			}
 		})
 	}

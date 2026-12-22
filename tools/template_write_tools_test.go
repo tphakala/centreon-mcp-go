@@ -90,12 +90,12 @@ func TestHostTemplateCreateHandler_SendsBody(t *testing.T) {
 			name: "every field",
 			in: CreateHostTemplateInput{
 				Name: "tpl", Alias: "Template", CheckCommandID: 12, CheckCommandArgs: []string{"-p", "5666"},
-				Templates: []int{3, 1, 3}, Categories: []int{5, 5},
+				Templates: []int{3, 1, 3}, Categories: []int{5, 5}, Comment: "c",
 				Macros: []MacroInput{{Name: "M", Value: "v", Description: "d"}},
 			},
 			wantBody: map[string]string{
 				"name": `"tpl"`, "alias": `"Template"`, "check_command_id": `12`,
-				"check_command_args": `["-p","5666"]`, "categories": `[5]`, "templates": `[3,1]`,
+				"check_command_args": `["-p","5666"]`, "categories": `[5]`, "templates": `[3,1]`, "comment": `"c"`,
 				"macros": wantTemplateMacro,
 			},
 		},
@@ -132,13 +132,13 @@ func TestServiceTemplateCreateHandler_SendsBody(t *testing.T) {
 			name: "every field",
 			in: CreateServiceTemplateInput{
 				Name: "tpl", Alias: "Template", CheckCommandID: 12, CheckCommandArgs: []string{"-w", "80"},
-				ServiceTemplateID: 8, HostTemplates: []int{4, 2, 4}, ServiceCategories: []int{7, 7},
+				ServiceTemplateID: 8, HostTemplates: []int{4, 2, 4}, ServiceCategories: []int{7, 7}, Comment: "c",
 				Macros: []MacroInput{{Name: "M", Value: "v", Description: "d"}},
 			},
 			wantBody: map[string]string{
 				"name": `"tpl"`, "alias": `"Template"`, "check_command_id": `12`,
 				"check_command_args": `["-w","80"]`, "service_template_id": `8`,
-				"host_templates": `[4,2]`, "service_categories": `[7]`, "macros": wantTemplateMacro,
+				"host_templates": `[4,2]`, "service_categories": `[7]`, "comment": `"c"`, "macros": wantTemplateMacro,
 			},
 		},
 		{
@@ -537,10 +537,10 @@ func assertPatchBody(t *testing.T, w *macroWire, want map[string]string) {
 	}
 }
 
-// TestTemplateUpdate_ListFieldsOnTheWire pins the list fields of both update
-// handlers through the real client: an explicit empty list is sent as [] and
-// not dropped, repeats are removed from the category lists, and checkCommandArgs
-// is passed through as given.
+// TestTemplateUpdate_ListFieldsOnTheWire pins the list fields and the comment of
+// both update handlers through the real client: an explicit empty list is sent as
+// [] and an empty comment as "", neither is dropped, repeats are removed from the
+// category lists, and checkCommandArgs is passed through as given.
 func TestTemplateUpdate_ListFieldsOnTheWire(t *testing.T) {
 	t.Run("host template", func(t *testing.T) {
 		tests := []struct {
@@ -548,8 +548,8 @@ func TestTemplateUpdate_ListFieldsOnTheWire(t *testing.T) {
 			in   UpdateHostTemplateInput
 			want map[string]string
 		}{
-			{"explicit empty lists clear", UpdateHostTemplateInput{ID: 9, Templates: &[]int{}, Categories: &[]int{}, CheckCommandArgs: &[]string{}},
-				map[string]string{"templates": `[]`, "categories": `[]`, "check_command_args": `[]`}},
+			{"explicit empty values clear", UpdateHostTemplateInput{ID: 9, Comment: new(""), Templates: &[]int{}, Categories: &[]int{}, CheckCommandArgs: &[]string{}},
+				map[string]string{"comment": `""`, "templates": `[]`, "categories": `[]`, "check_command_args": `[]`}},
 			{"lists are sent in order without repeats", UpdateHostTemplateInput{ID: 9, Categories: &[]int{5, 3, 5}, CheckCommandArgs: &[]string{"-p", "1"}},
 				map[string]string{"categories": `[5,3]`, "check_command_args": `["-p","1"]`}},
 		}
@@ -570,8 +570,8 @@ func TestTemplateUpdate_ListFieldsOnTheWire(t *testing.T) {
 			in   UpdateServiceTemplateInput
 			want map[string]string
 		}{
-			{"explicit empty lists clear", UpdateServiceTemplateInput{ID: 9, HostTemplates: &[]int{}, ServiceCategories: &[]int{}, CheckCommandArgs: &[]string{}},
-				map[string]string{"host_templates": `[]`, "service_categories": `[]`, "check_command_args": `[]`}},
+			{"explicit empty values clear", UpdateServiceTemplateInput{ID: 9, Comment: new(""), HostTemplates: &[]int{}, ServiceCategories: &[]int{}, CheckCommandArgs: &[]string{}},
+				map[string]string{"comment": `""`, "host_templates": `[]`, "service_categories": `[]`, "check_command_args": `[]`}},
 			{"lists are sent in order without repeats", UpdateServiceTemplateInput{ID: 9, ServiceCategories: &[]int{7, 2, 7}, CheckCommandArgs: &[]string{"-w", "80"}},
 				map[string]string{"service_categories": `[7,2]`, "check_command_args": `["-w","80"]`}},
 		}
