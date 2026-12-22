@@ -14,7 +14,7 @@ import (
 func RegisterAcknowledgementTools(s *policy.Registrar, client *centreon.Client, logger *slog.Logger) {
 	addTool(s, policy.Read, &mcp.Tool{
 		Name:        "centreon_acknowledgement_list",
-		Description: "Retrieve a paginated list of all acknowledgements across every host and service on the platform, where each acknowledgement marks a problem as seen so it stops sending notifications. Use this for a platform-wide view; scope to one host with centreon_acknowledgement_host_list, to one service with centreon_acknowledgement_service_list, or fetch a single record by ID with centreon_acknowledgement_get. Supports page (default 1), limit (default 30, max 100), and a search filter matched against the name. Read-only.",
+		Description: "Retrieve a paginated list of all acknowledgements across every host and service on the platform, where each acknowledgement marks a problem as seen so it stops sending notifications. Use this for a platform-wide view; scope to one host with centreon_acknowledgement_host_list, to one service with centreon_acknowledgement_service_list, or fetch a single record by ID with centreon_acknowledgement_get. Supports page (default 1), limit (default 30, max 100), and a search filter matched against the comment. Read-only.",
 		Annotations: readOnlyTool("List acknowledgements"),
 	}, acknowledgementListHandler(client, logger))
 
@@ -26,13 +26,13 @@ func RegisterAcknowledgementTools(s *policy.Registrar, client *centreon.Client, 
 
 	addTool(s, policy.Read, &mcp.Tool{
 		Name:        "centreon_acknowledgement_host_list",
-		Description: "List the acknowledgements recorded for one host, identified by the required hostID. Use this to inspect a single host; for a service on that host use centreon_acknowledgement_service_list, and for every acknowledgement on the platform use centreon_acknowledgement_list. Supports page (default 1), limit (default 30, max 100), and a name search filter. Read-only.",
+		Description: "List the acknowledgements recorded for one host, identified by the required hostID. Use this to inspect a single host; for a service on that host use centreon_acknowledgement_service_list, and for every acknowledgement on the platform use centreon_acknowledgement_list. Supports page (default 1) and limit (default 30, max 100) but no search, which Centreon refuses for a single host; to search by comment use centreon_acknowledgement_list. Read-only.",
 		Annotations: readOnlyTool("List host acknowledgements"),
 	}, acknowledgementHostListHandler(client, logger))
 
 	addTool(s, policy.Read, &mcp.Tool{
 		Name:        "centreon_acknowledgement_service_list",
-		Description: "List the acknowledgements recorded for one service, identified by both its hostID and serviceID. Use this to inspect a single service; for the parent host use centreon_acknowledgement_host_list, and for every acknowledgement on the platform use centreon_acknowledgement_list. Supports page (default 1), limit (default 30, max 100), and a name search filter. Read-only.",
+		Description: "List the acknowledgements recorded for one service, identified by both its hostID and serviceID. Use this to inspect a single service; for the parent host use centreon_acknowledgement_host_list, and for every acknowledgement on the platform use centreon_acknowledgement_list. Supports page (default 1) and limit (default 30, max 100) but no search, which Centreon refuses for a single service; to search by comment use centreon_acknowledgement_list. Read-only.",
 		Annotations: readOnlyTool("List service acknowledgements"),
 	}, acknowledgementServiceListHandler(client, logger))
 
@@ -81,9 +81,9 @@ type CreateServiceAcknowledgementInput struct {
 	IsPersistentComment bool   `json:"isPersistentComment,omitempty" jsonschema:"Persistent comment"`
 }
 
-func acknowledgementListHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in ListInput) (*mcp.CallToolResult, any, error) {
-	return func(ctx context.Context, _ *mcp.CallToolRequest, in ListInput) (*mcp.CallToolResult, any, error) {
-		return commonListHandler(ctx, logger, "centreon_acknowledgement_list", in, client.Acknowledgements.List)
+func acknowledgementListHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in CommentListInput) (*mcp.CallToolResult, any, error) {
+	return func(ctx context.Context, _ *mcp.CallToolRequest, in CommentListInput) (*mcp.CallToolResult, any, error) {
+		return filteredListHandler(ctx, logger, "centreon_acknowledgement_list", ListInput(in), commentFilter, client.Acknowledgements.List)
 	}
 }
 
@@ -102,11 +102,16 @@ func acknowledgementGetHandler(client *centreon.Client, logger *slog.Logger) fun
 	}
 }
 
-func acknowledgementHostListHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in HostIDListInput) (*mcp.CallToolResult, any, error) {
-	return func(ctx context.Context, _ *mcp.CallToolRequest, in HostIDListInput) (*mcp.CallToolResult, any, error) {
-		logger.Debug("centreon_acknowledgement_host_list", "hostID", in.HostID, "page", in.Page, "limit", in.Limit, "search", in.Search)
-		listIn := ListInput{Page: in.Page, Limit: in.Limit, Search: in.Search}
-		opts := buildListOptions(listIn)
+// acknowledgementHostListHandler takes no search, and neither does
+// acknowledgementServiceListHandler: Centreon checks a search against a field map
+// that these two queries never set, so any field is an error
+// (AcknowledgementRepositoryRDB.php:84, :143-173 and :178-210,
+// SqlRequestParametersTranslator.php:378-391 in Centreon Web 25.10.20 and
+// 26.10.2).
+func acknowledgementHostListHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in MonitoringHostIDListInput) (*mcp.CallToolResult, any, error) {
+	return func(ctx context.Context, _ *mcp.CallToolRequest, in MonitoringHostIDListInput) (*mcp.CallToolResult, any, error) {
+		logger.Debug("centreon_acknowledgement_host_list", "hostID", in.HostID, "page", in.Page, "limit", in.Limit)
+		opts := pagingOptions(in.Page, in.Limit)
 		resp, err := client.Acknowledgements.ListForHost(ctx, in.HostID, opts...)
 		if err != nil {
 			reason := redact.Reason(err)
@@ -119,11 +124,10 @@ func acknowledgementHostListHandler(client *centreon.Client, logger *slog.Logger
 	}
 }
 
-func acknowledgementServiceListHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in HostServiceListInput) (*mcp.CallToolResult, any, error) {
-	return func(ctx context.Context, _ *mcp.CallToolRequest, in HostServiceListInput) (*mcp.CallToolResult, any, error) {
-		logger.Debug("centreon_acknowledgement_service_list", "hostID", in.HostID, "serviceID", in.ServiceID, "page", in.Page, "limit", in.Limit, "search", in.Search)
-		listIn := ListInput{Page: in.Page, Limit: in.Limit, Search: in.Search}
-		opts := buildListOptions(listIn)
+func acknowledgementServiceListHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in MonitoringHostServiceListInput) (*mcp.CallToolResult, any, error) {
+	return func(ctx context.Context, _ *mcp.CallToolRequest, in MonitoringHostServiceListInput) (*mcp.CallToolResult, any, error) {
+		logger.Debug("centreon_acknowledgement_service_list", "hostID", in.HostID, "serviceID", in.ServiceID, "page", in.Page, "limit", in.Limit)
+		opts := pagingOptions(in.Page, in.Limit)
 		resp, err := client.Acknowledgements.ListForService(ctx, in.HostID, in.ServiceID, opts...)
 		if err != nil {
 			reason := redact.Reason(err)

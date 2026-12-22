@@ -2,11 +2,11 @@
 
 An MCP (Model Context Protocol) server for Centreon monitoring, written in Go.
 
-Exposes 100 tools covering real-time monitoring, host and service configuration, downtime and acknowledgement management, infrastructure, users, and notifications. Integrates with any MCP-compatible AI client such as Claude Code or Claude Desktop.
+Exposes 103 tools covering real-time monitoring, host and service configuration, downtime and acknowledgement management, infrastructure, users, and notifications. Integrates with any MCP-compatible AI client such as Claude Code or Claude Desktop.
 
 ## Features
 
-- **100 tools** across 11 categories: monitoring, operations, downtimes, acknowledgements, host config, service config, infrastructure, users, notifications, platform status, and connection testing
+- **103 tools** across 11 categories: monitoring, operations, downtimes, acknowledgements, host config, service config, infrastructure, users, notifications, platform status, and connection testing
 - **Three transport modes**: stdio (default), HTTP (streamable), and HTTP gateway mode
 - **Structured JSON logging** via `log/slog` with configurable levels
 - **Gateway mode with token cache**: per-client Centreon credentials via HTTP headers, with an LRU token cache (50-minute TTL, bounded size) to avoid repeated logins
@@ -208,8 +208,8 @@ export CENTREON_ALLOWED_HOSTS="https://centreon.example.com"
 
 | File                        | Category                | Count | Example tools                                                                     |
 |-----------------------------|-------------------------|-------|-----------------------------------------------------------------------------------|
-| `monitoring_tools.go`       | Real-time monitoring    | 12    | `centreon_monitoring_host_list`, `centreon_monitoring_service_list`, `centreon_monitoring_resource_list` |
-| `operations_tools.go`       | Bulk resource operations| 5     | `centreon_resource_acknowledge`, `centreon_resource_downtime`, `centreon_resource_check` |
+| `monitoring_tools.go`       | Real-time monitoring    | 14    | `centreon_monitoring_host_list`, `centreon_monitoring_resource_list`, `centreon_monitoring_resource_count`, `centreon_monitoring_resource_lookup` |
+| `operations_tools.go`       | Bulk resource operations| 6     | `centreon_resource_acknowledge`, `centreon_resource_acknowledgement_cancel`, `centreon_resource_downtime`, `centreon_resource_check` |
 | `downtime_tools.go`         | Downtime management     | 9     | `centreon_downtime_list`, `centreon_downtime_host_create`, `centreon_downtime_service_cancel` |
 | `acknowledgement_tools.go`  | Acknowledgements        | 8     | `centreon_acknowledgement_list`, `centreon_acknowledgement_host_create`, `centreon_acknowledgement_service_cancel` |
 | `host_config_tools.go`      | Host configuration      | 25    | `centreon_host_create`, `centreon_host_group_list`, `centreon_host_template_get`, `centreon_host_template_update` |
@@ -220,7 +220,7 @@ export CENTREON_ALLOWED_HOSTS="https://centreon.example.com"
 | `status_tools.go`           | Platform status         | 1     | `centreon_platform_status`                                                        |
 | `connection_tools.go`       | Connection testing      | 1     | `centreon_connection_test`                                                        |
 
-**Total: 100 tools**
+**Total: 103 tools**
 
 ## Centreon API Permissions
 

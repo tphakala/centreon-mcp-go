@@ -28,7 +28,7 @@ const (
 	fullToolInstructions = "Centreon MCP Server: read and manage a live Centreon monitoring platform. " +
 		"Tool categories: centreon_monitoring_* for real-time host, service, resource, and metric status; " +
 		"centreon_platform_status for aggregate platform health and centreon_connection_test for connectivity; " +
-		"centreon_resource_* for bulk live-resource operations (acknowledge, downtime, comment, force check, submit result); " +
+		"centreon_resource_* for bulk live-resource operations (acknowledge, remove an acknowledgement, downtime, comment, force check, submit result); " +
 		"centreon_downtime_* and centreon_acknowledgement_* for per-resource downtime and acknowledgement management; " +
 		"centreon_host_* and centreon_service_* for stored configuration of hosts, services, groups, categories, severities, and templates; " +
 		"centreon_server_list, centreon_command_list, centreon_command_create, and centreon_time_period_* for infrastructure objects; " +

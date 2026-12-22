@@ -126,6 +126,14 @@ type ListInput struct {
 	Search string `json:"search,omitempty" jsonschema:"Filter by name (like match)"`
 }
 
+// CommentListInput is ListInput for the acknowledgement and downtime lists, whose
+// search matches the comment.
+type CommentListInput struct {
+	Page   int    `json:"page,omitempty"   jsonschema:"Page number (default 1)"`
+	Limit  int    `json:"limit,omitempty"  jsonschema:"Results per page (default 30, max 100)"`
+	Search string `json:"search,omitempty" jsonschema:"Filter by comment (like match). Use a part without double quotes or line breaks, because Centreon changes both when it stores a comment"`
+}
+
 // MonitoringListInput is the input for the host and service monitoring list tools,
 // which support pagination only.
 type MonitoringListInput struct {
@@ -134,7 +142,8 @@ type MonitoringListInput struct {
 }
 
 // MonitoringHostIDListInput is the input for host-scoped monitoring list tools
-// (host services and host timeline), which support pagination only.
+// (host services, host timeline and host acknowledgements), which support
+// pagination only.
 type MonitoringHostIDListInput struct {
 	HostID int `json:"hostID"           jsonschema:"Host ID"`
 	Page   int `json:"page,omitempty"   jsonschema:"Page number (default 1)"`
@@ -142,7 +151,8 @@ type MonitoringHostIDListInput struct {
 }
 
 // MonitoringHostServiceListInput is the input for service-scoped monitoring list
-// tools (service timeline), which support pagination only.
+// tools (service timeline and service acknowledgements), which support pagination
+// only.
 type MonitoringHostServiceListInput struct {
 	HostID    int `json:"hostID"           jsonschema:"Host ID"`
 	ServiceID int `json:"serviceID"        jsonschema:"Service ID"`
@@ -166,21 +176,12 @@ type HostIDInput struct {
 	HostID int `json:"hostID" jsonschema:"Host ID"`
 }
 
-// HostIDListInput is the input for host-scoped list tools.
+// HostIDListInput is the input for host-scoped configuration list tools.
 type HostIDListInput struct {
 	HostID int    `json:"hostID"            jsonschema:"Host ID"`
 	Page   int    `json:"page,omitempty"    jsonschema:"Page number (default 1)"`
 	Limit  int    `json:"limit,omitempty"   jsonschema:"Results per page (default 30, max 100)"`
 	Search string `json:"search,omitempty"  jsonschema:"Filter by name (like match)"`
-}
-
-// HostServiceListInput is the input for service-scoped list tools.
-type HostServiceListInput struct {
-	HostID    int    `json:"hostID"            jsonschema:"Host ID"`
-	ServiceID int    `json:"serviceID"         jsonschema:"Service ID"`
-	Page      int    `json:"page,omitempty"    jsonschema:"Page number (default 1)"`
-	Limit     int    `json:"limit,omitempty"   jsonschema:"Results per page (default 30, max 100)"`
-	Search    string `json:"search,omitempty"  jsonschema:"Filter by name (like match)"`
 }
 
 // textResult builds a simple text content result.
@@ -388,13 +389,31 @@ func pagingOptions(page, limit int) []centreon.ListOption {
 	return opts
 }
 
-// buildListOptions converts a ListInput into a centreon.ListOption slice. Search
-// terms are wrapped with SQL wildcards (%) for consistent LIKE matching across
-// configuration endpoints.
-func buildListOptions(in ListInput) []centreon.ListOption {
+// searchFilter builds the search condition of a list tool from a LIKE pattern.
+type searchFilter func(pattern string) centreon.Filter
+
+// nameFilter matches the name field, which the configuration lists take.
+func nameFilter(pattern string) centreon.Filter {
+	return centreon.Lk(searchFieldName, pattern)
+}
+
+// commentFilter matches the comment of an acknowledgement or a downtime. These
+// lists have no name field and answer HTTP 500 to a search on one.
+// GET /monitoring/acknowledgements takes comment, and so do the downtime lists of
+// the platform, a host and a service (AcknowledgementRepositoryRDB.php:54 and
+// :465, DowntimeRepositoryRDB.php:53, :395 and :497 in Centreon Web 25.10.20 and
+// 26.10.2).
+func commentFilter(pattern string) centreon.Filter {
+	return centreon.Lk("comment", pattern)
+}
+
+// buildListOptions converts a ListInput into a centreon.ListOption slice. The
+// search term is wrapped with SQL wildcards (%) and passed to filter, which says
+// what the list matches it against.
+func buildListOptions(in ListInput, filter searchFilter) []centreon.ListOption {
 	opts := pagingOptions(in.Page, in.Limit)
 	if in.Search != "" {
-		opts = append(opts, centreon.WithSearch(centreon.Lk(searchFieldName, wrapLikePattern(in.Search))))
+		opts = append(opts, centreon.WithSearch(filter(wrapLikePattern(in.Search))))
 	}
 	return opts
 }
@@ -429,7 +448,8 @@ func hasHTTPStatus(err error, status int) bool {
 // ListRequester abstracts any client List method.
 type ListRequester[T any] func(ctx context.Context, opts ...centreon.ListOption) (*centreon.ListResponse[T], error)
 
-// commonListHandler handles list requests with standard pagination and logging.
+// commonListHandler handles list requests whose search matches the name, with
+// standard pagination and logging.
 func commonListHandler[T any](
 	ctx context.Context,
 	logger *slog.Logger,
@@ -437,15 +457,28 @@ func commonListHandler[T any](
 	in ListInput,
 	requester ListRequester[T],
 ) (*mcp.CallToolResult, any, error) {
+	return filteredListHandler(ctx, logger, toolName, in, nameFilter, requester)
+}
+
+// filteredListHandler is commonListHandler for a list whose search matches
+// something other than the name.
+func filteredListHandler[T any](
+	ctx context.Context,
+	logger *slog.Logger,
+	toolName string,
+	in ListInput,
+	filter searchFilter,
+	requester ListRequester[T],
+) (*mcp.CallToolResult, any, error) {
 	logger.Debug(toolName, "page", in.Page, "limit", in.Limit, "search", in.Search)
 
-	opts := buildListOptions(in)
+	opts := buildListOptions(in, filter)
 	resp, err := requester(ctx, opts...)
 	if err != nil {
 		// Classify the upstream error before it reaches the log or the client:
 		// it can be a *url.Error embedding the base-URL credential (CWE-532;
 		// #63, #71). This is the single sink shared by every list tool that
-		// routes through commonListHandler.
+		// routes through commonListHandler or filteredListHandler.
 		reason := redact.Reason(err)
 		logger.Error("failed: "+toolName, "error", reason)
 		res, anyVal := errorResult("failed: %s: %s", toolName, reason)

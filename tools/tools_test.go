@@ -67,7 +67,7 @@ func TestJsonResult(t *testing.T) {
 
 func TestBuildListOptions_Defaults(t *testing.T) {
 	in := ListInput{}
-	opts := buildListOptions(in)
+	opts := buildListOptions(in, nameFilter)
 	// Should have at least the limit option
 	if len(opts) == 0 {
 		t.Error("expected at least one option")
@@ -76,7 +76,7 @@ func TestBuildListOptions_Defaults(t *testing.T) {
 
 func TestBuildListOptions_ClampsMaxPageSize(t *testing.T) {
 	in := ListInput{Limit: 500}
-	opts := buildListOptions(in)
+	opts := buildListOptions(in, nameFilter)
 	// We can't inspect the options directly, but we can verify no panic
 	if len(opts) == 0 {
 		t.Error("expected at least one option")
@@ -85,7 +85,7 @@ func TestBuildListOptions_ClampsMaxPageSize(t *testing.T) {
 
 func TestBuildListOptions_WrapsSearchWithWildcards(t *testing.T) {
 	in := ListInput{Search: "testmon"}
-	opts := buildListOptions(in)
+	opts := buildListOptions(in, nameFilter)
 	// Should have limit + search = at least 2 options
 	if len(opts) < 2 {
 		t.Errorf("expected at least 2 options (limit + search), got %d", len(opts))
@@ -94,9 +94,55 @@ func TestBuildListOptions_WrapsSearchWithWildcards(t *testing.T) {
 
 func TestBuildListOptions_DoesNotDoubleWrapWildcards(t *testing.T) {
 	in := ListInput{Search: "%testmon%"}
-	opts := buildListOptions(in)
+	opts := buildListOptions(in, nameFilter)
 	if len(opts) < 2 {
 		t.Errorf("expected at least 2 options (limit + search), got %d", len(opts))
+	}
+}
+
+// TestListTools_SearchField pins the field a list tool's search is matched
+// against on the wire. Acknowledgements and downtimes have no name, and Centreon
+// answers a search on an unknown field with HTTP 500.
+func TestListTools_SearchField(t *testing.T) {
+	var gotSearch string
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotSearch = r.URL.Query().Get("search")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"result":[],"meta":{}}`))
+	}))
+	defer fake.Close()
+
+	client, err := centreon.NewClient(fake.URL, centreon.WithAPIToken("t"))
+	if err != nil {
+		t.Fatalf("new client: %v", err)
+	}
+	ctx := t.Context()
+	cs := registerAllSession(t, ctx, client, true)
+
+	const comment = `{"comment":{"$lk":"%x%"}}`
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+		want string
+	}{
+		{"centreon_host_list", map[string]any{}, `{"name":{"$lk":"%x%"}}`},
+		{"centreon_monitoring_resource_lookup", map[string]any{"filter": "hostGroups"}, `{"name":{"$lk":"%x%"}}`},
+		{"centreon_acknowledgement_list", map[string]any{}, comment},
+		{"centreon_downtime_list", map[string]any{}, `{"$or":[{"host.name":{"$lk":"%x%"}},` + comment + `]}`},
+		{"centreon_downtime_host_list", map[string]any{"hostID": 1}, comment},
+		{"centreon_downtime_service_list", map[string]any{"hostID": 1, "serviceID": 2}, comment},
+	} {
+		t.Run(tc.tool, func(t *testing.T) {
+			gotSearch = ""
+			tc.args["search"] = "x"
+			res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: tc.tool, Arguments: tc.args})
+			if err != nil || res.IsError {
+				t.Fatalf("call failed: err=%v res=%s", err, resultText(res))
+			}
+			if gotSearch != tc.want {
+				t.Errorf("search param = %s, want %s", gotSearch, tc.want)
+			}
+		})
 	}
 }
 

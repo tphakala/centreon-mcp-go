@@ -208,18 +208,20 @@ func checkSweepFixtures(t *testing.T) {
 }
 
 // sweepArgOverrides supplies argument values a handler validates before it calls
-// Centreon (resource type, RFC3339 times with end after start, command type).
-// Without them the call ends in a local validation error and the sink under
-// test never runs.
+// Centreon (resource type, lookup filter, RFC3339 times with end after start,
+// command type). Without them the call ends in a local validation error and the
+// sink under test never runs.
 var sweepArgOverrides = map[string]map[string]any{
-	"centreon_command_create":          {"type": "check"},
-	"centreon_downtime_host_create":    {"startTime": "2030-01-01T00:00:00Z", "endTime": "2030-01-01T01:00:00Z"},
-	"centreon_downtime_service_create": {"startTime": "2030-01-01T00:00:00Z", "endTime": "2030-01-01T01:00:00Z"},
-	"centreon_resource_acknowledge":    {"type": "host"},
-	"centreon_resource_check":          {"type": "host"},
-	"centreon_resource_comment":        {"type": "host"},
-	"centreon_resource_downtime":       {"type": "host", "startTime": "2030-01-01T00:00:00Z", "endTime": "2030-01-01T01:00:00Z"},
-	"centreon_resource_submit":         {"type": "host"},
+	"centreon_command_create":                  {"type": "check"},
+	"centreon_downtime_host_create":            {"startTime": "2030-01-01T00:00:00Z", "endTime": "2030-01-01T01:00:00Z"},
+	"centreon_downtime_service_create":         {"startTime": "2030-01-01T00:00:00Z", "endTime": "2030-01-01T01:00:00Z"},
+	"centreon_monitoring_resource_lookup":      {"filter": "hostGroups"},
+	"centreon_resource_acknowledge":            {"type": "host"},
+	"centreon_resource_acknowledgement_cancel": {"type": "host"},
+	"centreon_resource_check":                  {"type": "host"},
+	"centreon_resource_comment":                {"type": "host"},
+	"centreon_resource_downtime":               {"type": "host", "startTime": "2030-01-01T00:00:00Z", "endTime": "2030-01-01T01:00:00Z"},
+	"centreon_resource_submit":                 {"type": "host"},
 }
 
 // sweepSetMacros is a macro edit the update handlers act on. The value is

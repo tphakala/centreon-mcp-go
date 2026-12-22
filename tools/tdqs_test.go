@@ -54,7 +54,7 @@ func checkNoDashes(tool *mcp.Tool) error {
 // A zero-value client is enough because registration only binds handlers;
 // listing never calls them.
 func TestToolQuality_RegisteredTools(t *testing.T) {
-	const wantTools = 100
+	const wantTools = 103
 
 	r := NewRegistrar(&centreon.Client{}, nil, "https://tdqs.example.com", false)
 	registered, err := r.Tools(t.Context())
