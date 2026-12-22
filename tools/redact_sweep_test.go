@@ -55,8 +55,11 @@ const (
 	respServerError                         // 500
 )
 
-// versions2610 is the GET /platform/versions body of Centreon 26.10.2.
-const versions2610 = `{"web":{"version":"26.10.2","major":"26","minor":"10","fix":"2"},"modules":{},"widgets":{}}`
+// GET /platform/versions bodies of Centreon 25.10.20 and 26.10.2.
+const (
+	versions2510 = `{"web":{"version":"25.10.20","major":"25","minor":"10","fix":"20"},"modules":{},"widgets":{}}`
+	versions2610 = `{"web":{"version":"26.10.2","major":"26","minor":"10","fix":"2"},"modules":{},"widgets":{}}`
+)
 
 // sweepResponses lists every kind, in constant order. The grid is the product
 // of this list with itself.
@@ -82,12 +85,18 @@ func (r sweepResponse) String() string { return sweepResponseNames[r] }
 // because centreon_platform_status sends several requests at once.
 type scriptedRoundTripper struct {
 	first, rest sweepResponse
+	// versions, when set, answers GET /platform/versions outside the script and
+	// unrecorded, so a tool that checks the version first reaches its own request.
+	versions string
 
 	mu      sync.Mutex
 	methods []string
 }
 
 func (s *scriptedRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
+	if s.versions != "" && strings.HasSuffix(r.URL.Path, "/platform/versions") {
+		return jsonResponse(r, http.StatusOK, []byte(s.versions)), nil
+	}
 	s.mu.Lock()
 	s.methods = append(s.methods, r.Method)
 	kind := s.rest
@@ -110,18 +119,6 @@ func (s *scriptedRoundTripper) seen() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.methods)
-}
-
-// platform2610 answers GET /platform/versions as Centreon 26.10.2 and hands every
-// other request to next, so a tool that checks the version first reaches its own
-// request.
-type platform2610 struct{ next http.RoundTripper }
-
-func (p platform2610) RoundTrip(r *http.Request) (*http.Response, error) {
-	if strings.HasSuffix(r.URL.Path, "/platform/versions") {
-		return jsonResponse(r, http.StatusOK, []byte(versions2610)), nil
-	}
-	return p.next.RoundTrip(r)
 }
 
 func scriptedResponse(r *http.Request, kind sweepResponse) (*http.Response, error) {
@@ -358,8 +355,7 @@ func TestCommandTools_ErrorNeverEchoesCredentialOn2610(t *testing.T) {
 		if kind == respOKEmpty {
 			continue
 		}
-		rt := &scriptedRoundTripper{first: kind, rest: kind}
-		ss := sweepSessionOver(t, rt, platform2610{rt})
+		ss := sweepSessionOver(t, &scriptedRoundTripper{first: kind, rest: kind, versions: versions2610})
 		for name, method := range commandToolMethods {
 			t.Run(kind.String()+"/"+name, func(t *testing.T) {
 				methods, _ := callSweepTool(t, ss, name, sweepArgs(t, ss.tools[name]), true)
@@ -384,17 +380,15 @@ type sweepSession struct {
 // on another's request history.
 func newSweepSession(t *testing.T, first, rest sweepResponse) *sweepSession {
 	t.Helper()
-	rt := &scriptedRoundTripper{first: first, rest: rest}
-	return sweepSessionOver(t, rt, rt)
+	return sweepSessionOver(t, &scriptedRoundTripper{first: first, rest: rest})
 }
 
-// sweepSessionOver is newSweepSession for a client that sends through transport,
-// which hands the requests the sweep looks at to rt.
-func sweepSessionOver(t *testing.T, rt *scriptedRoundTripper, transport http.RoundTripper) *sweepSession {
+// sweepSessionOver is newSweepSession over a transport the caller scripts.
+func sweepSessionOver(t *testing.T, rt *scriptedRoundTripper) *sweepSession {
 	t.Helper()
 	logs := &bytes.Buffer{}
 	logger := slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	s := newToolServer("leak-sweep", newSweepClient(t, transport), logger, "https://display.example.com", false)
+	s := newToolServer("leak-sweep", newSweepClient(t, rt), logger, "https://display.example.com", false)
 	ctx := t.Context()
 	cs := connectServerSession(t, ctx, s)
 	tools := listedTools(t, ctx, cs)

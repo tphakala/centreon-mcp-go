@@ -232,7 +232,7 @@ func TestCommandCreateHandler_SendsBodyOn2510(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/platform/versions"):
-			_, _ = w.Write([]byte(`{"web":{"version":"25.10.20","major":"25","minor":"10","fix":"20"},"modules":{},"widgets":{}}`))
+			_, _ = w.Write([]byte(versions2510))
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/configuration/commands"):
 			raw, _ := io.ReadAll(r.Body)
 			if err := json.Unmarshal(raw, &gotBody); err != nil {
@@ -336,17 +336,6 @@ func TestCommandCreateHandlerFn_Errors(t *testing.T) {
 		res, calls, _ := runCommandCreate(t, "service", nil)
 		if !res.IsError || calls != 0 || !strings.Contains(textOf(t, res), "type must be") {
 			t.Errorf("IsError = %v, create calls = %d, text = %q, want a refusal with no call", res.IsError, calls, textOf(t, res))
-		}
-	})
-	t.Run("negative connector is refused before any call", func(t *testing.T) {
-		create := func(context.Context, centreon.CreateCommandRequest) (*centreon.Command, error) {
-			t.Error("create was called")
-			return &centreon.Command{}, nil
-		}
-		in := CreateCommandInput{Name: "c", Type: "check", CommandLine: "run", ConnectorID: -1}
-		res, _, err := commandCreateHandlerFn(create, testLogger(t))(t.Context(), &mcp.CallToolRequest{}, in)
-		if err != nil || !res.IsError || !strings.Contains(textOf(t, res), "connectorID must not be negative") {
-			t.Errorf("err = %v, text = %q, want a refusal", err, textOf(t, res))
 		}
 	})
 	t.Run("conflict carries a hint", func(t *testing.T) {
@@ -490,7 +479,6 @@ func TestCommandUpdate_SendsSetFieldsAndReturnsStoredCommand(t *testing.T) {
 // own message stays out.
 func TestCommandWrites_ErrorHints(t *testing.T) {
 	const serverText = "server words"
-	const versions2510 = `{"web":{"version":"25.10.20","major":"25","minor":"10","fix":"20"},"modules":{},"widgets":{}}`
 	body := `{"code":0,"message":"` + serverText + `"}`
 	for _, tc := range []struct {
 		name string
@@ -503,6 +491,7 @@ func TestCommandWrites_ErrorHints(t *testing.T) {
 		{"update missing connector or command", commandFake{status: http.StatusNotFound, body: body}, "centreon_command_update", map[string]any{"id": 7, "connectorID": 3}, "the command or the connector in connectorID does not exist"},
 		{"update refused value", commandFake{status: http.StatusBadRequest, body: body}, "centreon_command_update", map[string]any{"id": 7, "comment": "c"}, "at most isActivated"},
 		{"update name taken", commandFake{status: http.StatusConflict, body: body}, "centreon_command_update", map[string]any{"id": 7, "name": "x"}, "may already exist"},
+		{"create negative connector", commandFake{}, "centreon_command_create", map[string]any{"name": "c", "type": "check", "commandLine": "run", "connectorID": -1}, "connectorID must not be negative"},
 		{"update negative connector", commandFake{}, "centreon_command_update", map[string]any{"id": 7, "connectorID": -1}, "connectorID must not be negative"},
 		{"update on 25.10", commandFake{version: versions2510}, "centreon_command_update", map[string]any{"id": 7}, "newer Centreon version (26.10 or later)"},
 		{"delete from monitoring connector", commandFake{status: http.StatusBadRequest, body: body}, "centreon_command_delete", map[string]any{"id": 7}, "refuses to delete a command from a monitoring connector"},
