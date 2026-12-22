@@ -503,7 +503,7 @@ func TestCommandWrites_ErrorHints(t *testing.T) {
 	}{
 		{"update missing command", commandFake{status: http.StatusNotFound, body: body}, "centreon_command_update", map[string]any{"id": 7, "comment": "c"}, "resource not found"},
 		{"update missing connector or command", commandFake{status: http.StatusNotFound, body: body}, "centreon_command_update", map[string]any{"id": 7, "connectorID": 3}, "the command or the connector in connectorID does not exist"},
-		{"update refused value", commandFake{status: http.StatusBadRequest, body: body}, "centreon_command_update", map[string]any{"id": 7, "comment": "c"}, "at most isActivated"},
+		{"update refused value", commandFake{status: http.StatusBadRequest, body: body}, "centreon_command_update", map[string]any{"id": 7, "comment": "c"}, "and most changes to a command from a monitoring connector"},
 		{"update name taken", commandFake{status: http.StatusConflict, body: body}, "centreon_command_update", map[string]any{"id": 7, "name": "x"}, "may already exist"},
 		{"create name taken", commandFake{status: http.StatusConflict, body: body}, "centreon_command_create", map[string]any{"name": "c", "type": "check", "commandLine": "run"}, "(HTTP 409); a command with this name may already exist"},
 		{"create conflict with connector", commandFake{status: http.StatusConflict, body: body}, "centreon_command_create", map[string]any{"name": "c", "type": "check", "commandLine": "run", "connectorID": 3}, "may already exist, or the connector in connectorID may not exist"},

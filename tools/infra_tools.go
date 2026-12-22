@@ -41,7 +41,7 @@ func RegisterInfraTools(s *policy.Registrar, client *centreon.Client, logger *sl
 
 	addTool(s, policy.Write, &mcp.Tool{
 		Name:        "centreon_command_update",
-		Description: "Modify selected fields of an existing command (name, command line, shell flag, active flag, connector, or comment) and return the command as Centreon stored it. Fields you leave out keep their value, with two exceptions on every update: Centreon clears the descriptions stored for the command's arguments and macros, which no tool here can show or restore, and it trims the name and turns spaces inside it into underscores. Use this to correct a command in place, which affects every host, service, and template that uses it; to try a change on a copy first use centreon_command_duplicate, and to add a new command use centreon_command_create. Needs Centreon 26.10 or later. Requires id and at least one field to change. The type cannot be changed. Read the stored name from the result; a name another command uses fails with HTTP 409. A command that comes from a monitoring connector (is_from_monitoring_connector) accepts at most a change of isActivated. The change stays configuration-only until pushed live with centreon_poller_apply. Destructive: the values it replaces cannot be restored, so read the current ones first with centreon_command_get, which does not return those descriptions. Writes to Centreon.",
+		Description: "Modify selected fields of an existing command (name, command line, shell flag, active flag, connector, or comment) and return the command as Centreon stored it. Fields you leave out keep their value, with two exceptions on every update: Centreon clears the descriptions stored for the command's arguments and macros, which no tool here can show or restore, and it trims the name and turns spaces inside it into underscores. Use this to correct a command in place, which affects every host, service, and template that uses it; to try a change on a copy first use centreon_command_duplicate, and to add a new command use centreon_command_create. Needs Centreon 26.10 or later. Requires id and at least one field to change. The type cannot be changed. Read the stored name from the result; a name another command uses fails with HTTP 409. Centreon refuses most changes to a command that comes from a monitoring connector (is_from_monitoring_connector), but connectorID 0 can still remove its connector. The change stays configuration-only until pushed live with centreon_poller_apply. Destructive: the values it replaces cannot be restored, so read the current ones first with centreon_command_get, which does not return those descriptions. Writes to Centreon.",
 		Annotations: updateTool("Update command"),
 	}, commandUpdateHandler(client, logger))
 
@@ -463,7 +463,7 @@ func commandUpdateHandler(client *centreon.Client, logger *slog.Logger) func(ctx
 			// connector: then either may be missing (centreon-go-client v2.7.0
 			// commands.go:361-366).
 			reason := commandReason(err, commandHints{
-				http.StatusBadRequest: "Centreon refuses a value it does not accept, and lets at most isActivated change on a command from a monitoring connector",
+				http.StatusBadRequest: "Centreon refuses a value it does not accept, and most changes to a command from a monitoring connector",
 				http.StatusNotFound:   "the command or the connector in connectorID does not exist",
 				http.StatusConflict:   commandNameTakenHint,
 			})
