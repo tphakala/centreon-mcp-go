@@ -133,9 +133,9 @@ func postedUserFilterBody(t *testing.T, in CreateUserFilterInput) []byte {
 }
 
 // TestUserFilterCreateHandler_SendsCriteria pins the conversion from the tool's
-// own criterion type to the client's: all four fields reach the criteria list of
-// the POST body, and omitted criteria send an empty list (the client turns a nil
-// slice into [], centreon-go-client v2.6.0 user_filters.go:76).
+// own criterion type to the client's: every field, search_data included, reaches
+// the criteria list of the POST body, and omitted criteria send an empty list (the
+// client turns a nil slice into [], centreon-go-client v2.7.0 user_filters.go:99).
 func TestUserFilterCreateHandler_SendsCriteria(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -143,9 +143,16 @@ func TestUserFilterCreateHandler_SendsCriteria(t *testing.T) {
 		want     string
 	}{
 		{
-			"all four fields",
-			[]FilterCriterionInput{{Name: "state", Type: "multi_select", Value: []string{"CRITICAL"}, ObjectType: "service"}},
-			`[{"name":"state","type":"multi_select","value":["CRITICAL"],"object_type":"service"}]`,
+			"every field",
+			[]FilterCriterionInput{{
+				Name: "state", Type: "multi_select", Value: []string{"CRITICAL"}, ObjectType: "service",
+				SearchData: &FilterSearchDataInput{
+					Field: "name", ID: "search", Type: "text",
+					Values: []map[string]any{{"id": "a", "value": "a", "valueId": 1}},
+				},
+			}},
+			`[{"name":"state","type":"multi_select","value":["CRITICAL"],"object_type":"service",` +
+				`"search_data":{"field":"name","id":"search","type":"text","values":[{"id":"a","value":"a","valueId":1}]}}]`,
 		},
 		{"omitted criteria", nil, `[]`},
 	}

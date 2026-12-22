@@ -43,6 +43,7 @@ var sentinelReasons = []struct {
 	{ErrCrossHostRedirect, "cross-host redirect refused"},
 	{ErrInsecureRedirect, "https to http redirect refused"},
 	{centreon.ErrUnsupportedListOption, "search or list option not supported by this Centreon version"},
+	{centreon.ErrRequiresNewerCentreon, "operation or field needs a newer Centreon version"},
 }
 
 // Reason maps err to a short, fixed description safe for logs and MCP tool

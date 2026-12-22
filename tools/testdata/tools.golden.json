@@ -3995,12 +3995,51 @@
                 "description": "Optional object type the criterion applies to",
                 "type": "string"
               },
+              "search_data": {
+                "additionalProperties": false,
+                "description": "Optional search data stored with the criterion, in the form centreon_user_filter_list returns it",
+                "properties": {
+                  "field": {
+                    "description": "Field the search applies to",
+                    "type": "string"
+                  },
+                  "id": {
+                    "description": "Search ID",
+                    "type": "string"
+                  },
+                  "type": {
+                    "description": "Search type",
+                    "type": "string"
+                  },
+                  "values": {
+                    "description": "Selected values; Centreon requires the keys id (string), value (string) and valueId (integer) in each one",
+                    "items": {
+                      "additionalProperties": true,
+                      "type": "object"
+                    },
+                    "type": [
+                      "null",
+                      "array"
+                    ]
+                  }
+                },
+                "required": [
+                  "field",
+                  "id",
+                  "type",
+                  "values"
+                ],
+                "type": [
+                  "null",
+                  "object"
+                ]
+              },
               "type": {
                 "description": "Criterion type as Centreon stores it in a user filter",
                 "type": "string"
               },
               "value": {
-                "description": "Criterion value: a string, a number, or a list, in the shape Centreon expects for the criterion"
+                "description": "Criterion value: a string, an integer, an object, a list or null, in the shape Centreon expects for the criterion; Centreon refuses a boolean"
               }
             },
             "required": [
