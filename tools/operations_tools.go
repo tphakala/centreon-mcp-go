@@ -91,14 +91,19 @@ func validateResourceScope(t string, withServices bool) error {
 	return nil
 }
 
-// newResourceRef builds the reference of one resource. parentID is the host of a
-// service, 0 for none.
+// newResourceRef builds the reference of one resource. See newParentRef for
+// parentID.
 func newResourceRef(t string, id, parentID int) centreon.ResourceRef {
-	ref := centreon.ResourceRef{Type: t, ID: id}
-	if parentID != 0 {
-		ref.Parent = &centreon.ParentRef{ID: parentID}
+	return centreon.ResourceRef{Type: t, ID: id, Parent: newParentRef(parentID)}
+}
+
+// newParentRef builds the reference to the host of a service. An id of 0 means the
+// resource has none.
+func newParentRef(id int) *centreon.ParentRef {
+	if id == 0 {
+		return nil
 	}
-	return ref
+	return &centreon.ParentRef{ID: id}
 }
 
 // servicesNote words the scope of a host operation for a success text, and is
@@ -289,16 +294,12 @@ func bulkSubmitHandler(client *centreon.Client, logger *slog.Logger) func(ctx co
 			return res, anyVal, nil
 		}
 		logger.Info("centreon_resource_submit", "type", in.Type, "id", in.ID, "status", in.Status)
-		var parent *centreon.ParentRef
-		if in.ParentID != 0 {
-			parent = &centreon.ParentRef{ID: in.ParentID}
-		}
 		req := &centreon.SubmitResultRequest{
 			Resources: []centreon.SubmitResource{
 				{
 					Type:     in.Type,
 					ID:       in.ID,
-					Parent:   parent,
+					Parent:   newParentRef(in.ParentID),
 					Status:   in.Status,
 					Output:   in.Output,
 					PerfData: in.PerfData,

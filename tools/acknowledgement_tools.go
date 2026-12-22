@@ -61,18 +61,6 @@ func RegisterAcknowledgementTools(s *policy.Registrar, client *centreon.Client, 
 	}, acknowledgementServiceCancelHandler(client, logger))
 }
 
-// AcknowledgementListInput is the input for the centreon_acknowledgement_list
-// tool. The host and service lists take no search: Centreon checks a search
-// against a field map that their queries never set, so any field is an error
-// (AcknowledgementRepositoryRDB.php:84, :143-173 and :178-210,
-// SqlRequestParametersTranslator.php:378-391 in Centreon Web 25.10.20 and
-// 26.10.2).
-type AcknowledgementListInput struct {
-	Page   int    `json:"page,omitempty"   jsonschema:"Page number (default 1)"`
-	Limit  int    `json:"limit,omitempty"  jsonschema:"Results per page (default 30, max 100)"`
-	Search string `json:"search,omitempty" jsonschema:"Filter by comment (like match)"`
-}
-
 // CreateHostAcknowledgementInput is the input for the centreon_acknowledgement_host_create tool.
 type CreateHostAcknowledgementInput struct {
 	HostID              int    `json:"hostID"                        jsonschema:"Host ID"`
@@ -93,8 +81,8 @@ type CreateServiceAcknowledgementInput struct {
 	IsPersistentComment bool   `json:"isPersistentComment,omitempty" jsonschema:"Persistent comment"`
 }
 
-func acknowledgementListHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in AcknowledgementListInput) (*mcp.CallToolResult, any, error) {
-	return func(ctx context.Context, _ *mcp.CallToolRequest, in AcknowledgementListInput) (*mcp.CallToolResult, any, error) {
+func acknowledgementListHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in CommentListInput) (*mcp.CallToolResult, any, error) {
+	return func(ctx context.Context, _ *mcp.CallToolRequest, in CommentListInput) (*mcp.CallToolResult, any, error) {
 		return filteredListHandler(ctx, logger, "centreon_acknowledgement_list", ListInput(in), commentFilter, client.Acknowledgements.List)
 	}
 }
@@ -114,6 +102,12 @@ func acknowledgementGetHandler(client *centreon.Client, logger *slog.Logger) fun
 	}
 }
 
+// acknowledgementHostListHandler takes no search, and neither does
+// acknowledgementServiceListHandler: Centreon checks a search against a field map
+// that these two queries never set, so any field is an error
+// (AcknowledgementRepositoryRDB.php:84, :143-173 and :178-210,
+// SqlRequestParametersTranslator.php:378-391 in Centreon Web 25.10.20 and
+// 26.10.2).
 func acknowledgementHostListHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in MonitoringHostIDListInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in MonitoringHostIDListInput) (*mcp.CallToolResult, any, error) {
 		logger.Debug("centreon_acknowledgement_host_list", "hostID", in.HostID, "page", in.Page, "limit", in.Limit)

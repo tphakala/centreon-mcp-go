@@ -77,19 +77,15 @@ type DowntimeListInput struct {
 
 // HostDowntimeListInput is the input for the centreon_downtime_host_list tool.
 type HostDowntimeListInput struct {
-	HostID int    `json:"hostID"           jsonschema:"Host ID"`
-	Page   int    `json:"page,omitempty"   jsonschema:"Page number (default 1)"`
-	Limit  int    `json:"limit,omitempty"  jsonschema:"Results per page (default 30, max 100)"`
-	Search string `json:"search,omitempty" jsonschema:"Filter by comment (like match)"`
+	HostID int `json:"hostID" jsonschema:"Host ID"`
+	CommentListInput
 }
 
 // ServiceDowntimeListInput is the input for the centreon_downtime_service_list tool.
 type ServiceDowntimeListInput struct {
-	HostID    int    `json:"hostID"           jsonschema:"Host ID"`
-	ServiceID int    `json:"serviceID"        jsonschema:"Service ID"`
-	Page      int    `json:"page,omitempty"   jsonschema:"Page number (default 1)"`
-	Limit     int    `json:"limit,omitempty"  jsonschema:"Results per page (default 30, max 100)"`
-	Search    string `json:"search,omitempty" jsonschema:"Filter by comment (like match)"`
+	HostID    int `json:"hostID"    jsonschema:"Host ID"`
+	ServiceID int `json:"serviceID" jsonschema:"Service ID"`
+	CommentListInput
 }
 
 // CreateHostDowntimeInput is the input for the centreon_downtime_host_create tool.
@@ -159,8 +155,7 @@ func downtimeCancelHandler(client *centreon.Client, logger *slog.Logger) func(ct
 func downtimeHostListHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in HostDowntimeListInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in HostDowntimeListInput) (*mcp.CallToolResult, any, error) {
 		logger.Debug("centreon_downtime_host_list", "hostID", in.HostID, "page", in.Page, "limit", in.Limit, "search", in.Search)
-		listIn := ListInput{Page: in.Page, Limit: in.Limit, Search: in.Search}
-		opts := buildListOptions(listIn, commentFilter)
+		opts := buildListOptions(ListInput(in.CommentListInput), commentFilter)
 		resp, err := client.Downtimes.ListForHost(ctx, in.HostID, opts...)
 		if err != nil {
 			reason := redact.Reason(err)
@@ -176,8 +171,7 @@ func downtimeHostListHandler(client *centreon.Client, logger *slog.Logger) func(
 func downtimeServiceListHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in ServiceDowntimeListInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in ServiceDowntimeListInput) (*mcp.CallToolResult, any, error) {
 		logger.Debug("centreon_downtime_service_list", "hostID", in.HostID, "serviceID", in.ServiceID, "page", in.Page, "limit", in.Limit, "search", in.Search)
-		listIn := ListInput{Page: in.Page, Limit: in.Limit, Search: in.Search}
-		opts := buildListOptions(listIn, commentFilter)
+		opts := buildListOptions(ListInput(in.CommentListInput), commentFilter)
 		resp, err := client.Downtimes.ListForService(ctx, in.HostID, in.ServiceID, opts...)
 		if err != nil {
 			reason := redact.Reason(err)

@@ -126,6 +126,14 @@ type ListInput struct {
 	Search string `json:"search,omitempty" jsonschema:"Filter by name (like match)"`
 }
 
+// CommentListInput is ListInput for the acknowledgement and downtime lists, whose
+// search matches the comment.
+type CommentListInput struct {
+	Page   int    `json:"page,omitempty"   jsonschema:"Page number (default 1)"`
+	Limit  int    `json:"limit,omitempty"  jsonschema:"Results per page (default 30, max 100)"`
+	Search string `json:"search,omitempty" jsonschema:"Filter by comment (like match)"`
+}
+
 // MonitoringListInput is the input for the host and service monitoring list tools,
 // which support pagination only.
 type MonitoringListInput struct {

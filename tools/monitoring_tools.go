@@ -13,6 +13,10 @@ import (
 	"github.com/tphakala/ruori/policy"
 )
 
+// resourceFilterHelp describes the filters of ResourceFilterInput in the
+// descriptions of the resource list and count tools.
+const resourceFilterHelp = "search (resource name, like match), hostName (a host and its services, like match), monitoringServer (exact poller name); resourceTypes (host, service, metaservice), statuses (OK, WARNING, CRITICAL, DOWN, ...), statusTypes (hard, soft), states (unhandled_problems, acknowledged, in_downtime, ...; leave it out for any state); hostGroups, serviceGroups, hostCategories, serviceCategories, hostSeverities, serviceSeverities (exact name, any of; look the names up with centreon_monitoring_resource_lookup)"
+
 // RegisterMonitoringTools registers all monitoring tools.
 func RegisterMonitoringTools(s *policy.Registrar, client *centreon.Client, logger *slog.Logger) {
 	addTool(s, policy.Read, &mcp.Tool{
@@ -71,13 +75,13 @@ func RegisterMonitoringTools(s *policy.Registrar, client *centreon.Client, logge
 
 	addTool(s, policy.Read, &mcp.Tool{
 		Name:        "centreon_monitoring_resource_list",
-		Description: "List hosts and services together in Centreon's unified resource view, each with its real-time monitoring status. Use this when you want hosts and services in one combined stream; for only hosts use centreon_monitoring_host_list and for only services use centreon_monitoring_service_list. Optional filters: search (resource name, like match), hostName (a host and its services, like match), monitoringServer (exact poller name); resourceTypes (host, service, metaservice), statuses (OK, WARNING, CRITICAL, DOWN, ...), statusTypes (hard, soft), states (unhandled_problems, acknowledged, in_downtime, ...; leave it out for any state); hostGroups, serviceGroups, hostCategories, serviceCategories, hostSeverities, serviceSeverities (exact name, any of; look the names up with centreon_monitoring_resource_lookup); plus sortBy (name, status, last_status_change) with sortOrder (ASC or DESC). Multiple values in one filter match any of them, and the filters then apply together. When is_approximate is true in meta, more resources match than total says, and later pages still return them; use centreon_monitoring_resource_count for the exact number. Paginates with page (default 1) and limit (default 30, max 100) and reflects current engine state, not stored configuration. Read-only.",
+		Description: "List hosts and services together in Centreon's unified resource view, each with its real-time monitoring status. Use this when you want hosts and services in one combined stream; for only hosts use centreon_monitoring_host_list and for only services use centreon_monitoring_service_list. Optional filters: " + resourceFilterHelp + "; plus sortBy (name, status, last_status_change) with sortOrder (ASC or DESC). Multiple values in one filter match any of them, and the filters then apply together. When is_approximate is true in meta, more resources match than total says, and later pages still return them; use centreon_monitoring_resource_count for the exact number. Paginates with page (default 1) and limit (default 30, max 100) and reflects current engine state, not stored configuration. Read-only.",
 		Annotations: readOnlyTool("List monitoring resources"),
 	}, monitoringResourceListHandler(client, logger))
 
 	addTool(s, policy.Read, &mcp.Tool{
 		Name:        "centreon_monitoring_resource_count",
-		Description: "Count the hosts, services, and metaservices that match a set of filters and return the exact number, without the resources themselves. Use this when only the number matters, or when centreon_monitoring_resource_list reports is_approximate as true in its meta, which means its total is too low; to see the resources use that list, and for totals per status without filters use centreon_monitoring_host_status_counts and centreon_monitoring_service_status_counts. Takes the same optional filters as the list: search (resource name, like match), hostName (a host and its services, like match), monitoringServer (exact poller name); resourceTypes (host, service, metaservice), statuses (OK, WARNING, CRITICAL, DOWN, ...), statusTypes (hard, soft), states (unhandled_problems, acknowledged, in_downtime, ...; leave it out for any state); hostGroups, serviceGroups, hostCategories, serviceCategories, hostSeverities, serviceSeverities (exact name, any of; look the names up with centreon_monitoring_resource_lookup). Multiple values in one filter match any of them, and the filters then apply together; with no filter it counts every resource. A count with search or hostName can take several seconds on a large platform. Reflects current engine state, not stored configuration. Read-only.",
+		Description: "Count the hosts, services, and metaservices that match a set of filters and return the exact number, without the resources themselves. Use this when only the number matters, or when centreon_monitoring_resource_list reports is_approximate as true in its meta, which means its total is too low; to see the resources use that list, and for totals per status without filters use centreon_monitoring_host_status_counts and centreon_monitoring_service_status_counts. Takes the same optional filters as the list: " + resourceFilterHelp + ". Multiple values in one filter match any of them, and the filters then apply together; with no filter it counts every resource. A count with search or hostName can take several seconds on a large platform. Reflects current engine state, not stored configuration. Read-only.",
 		Annotations: readOnlyTool("Count monitoring resources"),
 	}, monitoringResourceCountHandler(client, logger))
 
@@ -313,27 +317,6 @@ var (
 	resourceStates      = []string{"unhandled_problems", "resources_problems", "in_downtime", "acknowledged", "in_flapping"}
 )
 
-// validateResourceFilters refuses a value outside the enumerated filters, so the
-// caller learns which values are allowed instead of getting Centreon's HTTP 500.
-func validateResourceFilters(in *ResourceFilterInput) error {
-	for _, f := range []struct {
-		name            string
-		values, allowed []string
-	}{
-		{"resourceTypes", in.ResourceTypes, resourceTypes},
-		{"statuses", in.Statuses, resourceStatuses},
-		{"statusTypes", in.StatusTypes, resourceStatusTypes},
-		{"states", in.States, resourceStates},
-	} {
-		for _, v := range nonEmptyTrimmed(f.values) {
-			if !slices.Contains(f.allowed, v) {
-				return fmt.Errorf("invalid %s value %q: must be one of %s (omit %s to match any)", f.name, v, strings.Join(f.allowed, ", "), f.name)
-			}
-		}
-	}
-	return nil
-}
-
 // buildMonitoringResourceListOptions converts a MonitoringResourceListInput into
 // centreon.ListOption values for the unified monitoring/resources endpoint. It
 // returns an error for an invalid filter value, sort field or direction so the
@@ -346,43 +329,55 @@ func buildMonitoringResourceListOptions(in *MonitoringResourceListInput) ([]cent
 	return appendResourceSort(append(pagingOptions(in.Page, in.Limit), filters...), in.SortBy, in.SortOrder)
 }
 
-// buildResourceFilterOptions validates the filters and converts them into
-// centreon.ListOption values, for the list and the count alike.
+// buildResourceFilterOptions converts the filters into centreon.ListOption values,
+// for the list and the count alike. Blank entries are dropped, and a filter with
+// no surviving value emits no query parameter. A value outside an enumerated
+// filter is refused here, so the caller learns which values are allowed instead of
+// getting Centreon's HTTP 500.
 func buildResourceFilterOptions(in *ResourceFilterInput) ([]centreon.ListOption, error) {
-	if err := validateResourceFilters(in); err != nil {
-		return nil, err
-	}
 	var opts []centreon.ListOption
 	if f := buildResourceSearchFilter(in); f != nil {
 		opts = append(opts, centreon.WithSearch(f))
 	}
-	return appendResourceArrayFilters(opts, in), nil
+	for _, f := range []struct {
+		name    string
+		values  []string
+		allowed []string // nil for a filter that takes names
+		option  func(...string) centreon.ListOption
+	}{
+		{"resourceTypes", in.ResourceTypes, resourceTypes, centreon.WithResourceTypes},
+		{"statuses", in.Statuses, resourceStatuses, centreon.WithStatuses},
+		{"statusTypes", in.StatusTypes, resourceStatusTypes, centreon.WithStatusTypes},
+		{"states", in.States, resourceStates, centreon.WithStates},
+		{"hostGroups", in.HostGroups, nil, centreon.WithHostGroupNames},
+		{"serviceGroups", in.ServiceGroups, nil, centreon.WithServiceGroupNames},
+		{"hostCategories", in.HostCategories, nil, centreon.WithHostCategoryNames},
+		{"serviceCategories", in.ServiceCategories, nil, centreon.WithServiceCategoryNames},
+		{"hostSeverities", in.HostSeverities, nil, centreon.WithHostSeverityNames},
+		{"serviceSeverities", in.ServiceSeverities, nil, centreon.WithServiceSeverityNames},
+	} {
+		values := nonEmptyTrimmed(f.values)
+		if values == nil {
+			continue
+		}
+		if f.allowed != nil {
+			if err := checkFilterValues(f.name, values, f.allowed); err != nil {
+				return nil, err
+			}
+		}
+		opts = append(opts, f.option(values...))
+	}
+	return opts, nil
 }
 
-// appendResourceArrayFilters appends the structured array-filter options for
-// every filter that has at least one non-blank value. Blank entries are dropped,
-// and a filter with no surviving value emits no query parameter.
-func appendResourceArrayFilters(opts []centreon.ListOption, in *ResourceFilterInput) []centreon.ListOption {
-	for _, f := range []struct {
-		values []string
-		option func(...string) centreon.ListOption
-	}{
-		{in.ResourceTypes, centreon.WithResourceTypes},
-		{in.Statuses, centreon.WithStatuses},
-		{in.StatusTypes, centreon.WithStatusTypes},
-		{in.States, centreon.WithStates},
-		{in.HostGroups, centreon.WithHostGroupNames},
-		{in.ServiceGroups, centreon.WithServiceGroupNames},
-		{in.HostCategories, centreon.WithHostCategoryNames},
-		{in.ServiceCategories, centreon.WithServiceCategoryNames},
-		{in.HostSeverities, centreon.WithHostSeverityNames},
-		{in.ServiceSeverities, centreon.WithServiceSeverityNames},
-	} {
-		if v := nonEmptyTrimmed(f.values); v != nil {
-			opts = append(opts, f.option(v...))
+// checkFilterValues refuses the first value that is not in allowed.
+func checkFilterValues(name string, values, allowed []string) error {
+	for _, v := range values {
+		if !slices.Contains(allowed, v) {
+			return fmt.Errorf("invalid %s value %q: must be one of %s (omit %s to match any)", name, v, strings.Join(allowed, ", "), name)
 		}
 	}
-	return opts
+	return nil
 }
 
 // nonEmptyTrimmed returns the space-trimmed, non-blank entries of vals in order,
