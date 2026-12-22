@@ -448,7 +448,7 @@ func TestCommandUpdate_SendsSetFieldsAndReturnsStoredCommand(t *testing.T) {
 	const secret = "s3cr3t-token"
 	f := &commandFake{status: http.StatusOK, body: `{"id":7,"name":"my_cmd","type":"Check","command_line":"run -p ` + secret + `","is_activated":true}`}
 	res, logged := callCommandTool(t, f, "centreon_command_update", map[string]any{
-		"id": 7, "name": "my cmd", "commandLine": "run -p " + secret, "comment": "", "connectorID": 0,
+		"id": 7, "name": "my cmd", "commandLine": "run -p " + secret, "comment": "", "connectorID": 0, "isShell": true, "isActivated": false,
 	})
 	if res.IsError {
 		t.Fatalf("unexpected tool error: %s", textOf(t, res))
@@ -456,7 +456,10 @@ func TestCommandUpdate_SendsSetFieldsAndReturnsStoredCommand(t *testing.T) {
 	if f.method != http.MethodPatch || !strings.HasSuffix(f.path, "/configuration/commands/7") {
 		t.Errorf("request = %s %s, want PATCH .../configuration/commands/7", f.method, f.path)
 	}
-	want := map[string]string{"name": `"my cmd"`, "command_line": `"run -p ` + secret + `"`, "comment": `""`, "connector": `null`}
+	want := map[string]string{
+		"name": `"my cmd"`, "command_line": `"run -p ` + secret + `"`, "comment": `""`, "connector": `null`,
+		"is_shell_enabled": `true`, "is_activated": `false`,
+	}
 	if len(f.sent) != len(want) {
 		t.Errorf("PATCH body = %s, want exactly the keys of %v", f.sent, want)
 	}
@@ -470,6 +473,31 @@ func TestCommandUpdate_SendsSetFieldsAndReturnsStoredCommand(t *testing.T) {
 	}
 	if !strings.Contains(logged, "centreon_command_update succeeded") || strings.Contains(logged, secret) {
 		t.Errorf("logs must record the update without the command line: %q", logged)
+	}
+}
+
+// TestCommandCreate_SendsConnectorAndCommentOn2610 pins the two fields a create
+// gained, in the form Centreon 26.10 takes them.
+func TestCommandCreate_SendsConnectorAndCommentOn2610(t *testing.T) {
+	f := &commandFake{status: http.StatusCreated, body: `{"id":8,"name":"c","type":"Check","command_line":"run","is_activated":true}`}
+	res, _ := callCommandTool(t, f, "centreon_command_create", map[string]any{
+		"name": "c", "type": "check", "commandLine": "run", "connectorID": 3, "comment": "why",
+	})
+	if res.IsError {
+		t.Fatalf("unexpected tool error: %s", textOf(t, res))
+	}
+	if connector, comment := string(f.sent["connector"]), string(f.sent["comment"]); connector != `"/api/configuration/connectors/3"` || comment != `"why"` {
+		t.Errorf("connector = %s, comment = %s, want the connector 3 and the comment", connector, comment)
+	}
+}
+
+// TestConnectorList_ReadsConnectors pins the collection behind the connector list,
+// whose IDs go into connectorID.
+func TestConnectorList_ReadsConnectors(t *testing.T) {
+	f := &commandFake{status: http.StatusOK, body: `{"member":[{"id":3,"name":"Perl Connector"}],"totalItems":1}`}
+	res, _ := callCommandTool(t, f, "centreon_connector_list", map[string]any{})
+	if res.IsError || !strings.HasSuffix(f.path, "/configuration/connectors") {
+		t.Errorf("path = %q, result = %s, want the connectors collection", f.path, textOf(t, res))
 	}
 }
 
@@ -513,6 +541,10 @@ func TestCommandWrites_ErrorHints(t *testing.T) {
 		{"update negative connector", commandFake{}, "centreon_command_update", map[string]any{"id": 7, "connectorID": -1}, "connectorID must not be negative"},
 		{"update on 25.10", commandFake{version: versions2510}, "centreon_command_update", map[string]any{"id": 7, "comment": "c"}, "newer Centreon version (26.10 or later)"},
 		{"delete from monitoring connector", commandFake{status: http.StatusBadRequest, body: body}, "centreon_command_delete", map[string]any{"id": 7}, "refuses to delete a command from a monitoring connector"},
+		{"create comment on 25.10", commandFake{version: versions2510}, "centreon_command_create", map[string]any{"name": "c", "type": "check", "commandLine": "run", "comment": "c"}, "newer Centreon version (26.10 or later)"},
+		{"delete route missing", commandFake{status: http.StatusNotFound, body: `{"code":0,"message":"No route found for ` + serverText + `"}`}, "centreon_command_delete", map[string]any{"id": 7}, "API route not present"},
+		{"duplicate on 25.10", commandFake{version: versions2510}, "centreon_command_duplicate", map[string]any{"ids": []int{7}}, "newer Centreon version (26.10 or later)"},
+		{"duplicate refused", commandFake{status: http.StatusForbidden, body: body}, "centreon_command_duplicate", map[string]any{"ids": []int{7}}, "centreon API error (HTTP 403)"},
 		{"duplicate without ids", commandFake{}, "centreon_command_duplicate", map[string]any{"ids": []int{}}, "at least one command ID"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
