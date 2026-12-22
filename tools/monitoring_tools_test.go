@@ -323,7 +323,7 @@ func TestBuildMonitoringListOptions_NeverAddsSearchOrSort(t *testing.T) {
 
 func TestBuildMonitoringResourceListOptions_ArrayFilters(t *testing.T) {
 	in := &MonitoringResourceListInput{
-		ResourceTypes:     []string{"service"},
+		ResourceTypes:     []string{"service", "anomaly-detection"}, // the second comes from a module
 		Statuses:          []string{"CRITICAL", "WARNING"},
 		StatusTypes:       []string{"hard"},
 		States:            []string{"unhandled_problems"},
@@ -339,7 +339,7 @@ func TestBuildMonitoringResourceListOptions_ArrayFilters(t *testing.T) {
 	}
 	got := applyOpts(opts).ArrayFilters
 	want := map[string][]string{
-		"types":                  {"service"},
+		"types":                  {"service", "anomaly-detection"},
 		"statuses":               {"CRITICAL", "WARNING"},
 		"status_types":           {"hard"},
 		"states":                 {"unhandled_problems"},
@@ -389,7 +389,6 @@ func TestMonitoringResourceCount_RefusesUnknownFilterValues(t *testing.T) {
 		in   ResourceFilterInput
 		want []string
 	}{
-		{ResourceFilterInput{ResourceTypes: []string{"host", "hosts"}}, []string{"resourceTypes", `"hosts"`, "metaservice"}},
 		{ResourceFilterInput{Statuses: []string{"critical"}}, []string{"statuses", `"critical"`, "CRITICAL"}},
 		{ResourceFilterInput{StatusTypes: []string{"HARD"}}, []string{"statusTypes", `"HARD"`, "soft"}},
 		{ResourceFilterInput{States: []string{"all"}}, []string{"states", `"all"`, "in_flapping", "omit states"}},

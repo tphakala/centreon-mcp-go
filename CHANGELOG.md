@@ -57,9 +57,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `centreon_resource_acknowledge` and `centreon_resource_downtime` report that
   Centreon accepted the request instead of claiming the effect, because Centreon
   answers success even when it skips a resource the user may not act on.
-- `centreon_monitoring_resource_list` checks `resourceTypes`, `statuses`,
-  `statusTypes` and `states` before calling Centreon and names the allowed
-  values, instead of passing on an HTTP 500 (#147).
+- `centreon_monitoring_resource_list` checks `statuses`, `statusTypes` and
+  `states` before calling Centreon and names the allowed values, instead of
+  passing on an HTTP 500 (#147).
 - `centreon_acknowledgement_host_list` and `centreon_acknowledgement_service_list`
   no longer take `search`. Centreon refuses a search on these two endpoints
   whatever field it names, so a call that set it could not succeed; search by

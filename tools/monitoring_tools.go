@@ -284,7 +284,7 @@ type ResourceFilterInput struct {
 	HostName         string `json:"hostName,omitempty"         jsonschema:"Filter by host name (like match); matches the host and every service on it"`
 	MonitoringServer string `json:"monitoringServer,omitempty" jsonschema:"Filter by monitoring server (poller) name (exact match)"`
 
-	ResourceTypes     []string `json:"resourceTypes,omitempty"     jsonschema:"Filter by resource type. Allowed: host, service, metaservice"`
+	ResourceTypes     []string `json:"resourceTypes,omitempty"     jsonschema:"Filter by resource type: host, service, metaservice, or a type that a Centreon module adds, such as anomaly-detection"`
 	Statuses          []string `json:"statuses,omitempty"          jsonschema:"Filter by status (uppercase). Allowed: OK, UP, WARNING, DOWN, CRITICAL, UNREACHABLE, UNKNOWN, PENDING"`
 	StatusTypes       []string `json:"statusTypes,omitempty"       jsonschema:"Filter by status type. Allowed: hard, soft"`
 	States            []string `json:"states,omitempty"            jsonschema:"Filter by state. Allowed: unhandled_problems, resources_problems, in_downtime, acknowledged, in_flapping. Omit for resources in any state"`
@@ -309,10 +309,11 @@ type MonitoringResourceListInput struct {
 	SortOrder string `json:"sortOrder,omitempty" jsonschema:"Sort direction: ASC (default) or DESC; requires sortBy"`
 }
 
-// The values Centreon accepts for the enumerated resource filters, next to
-// resourceTypes. Any other value is answered with HTTP 500, "all" for states
-// included (FindResourcesRequestValidator.php:87-111 in Centreon Web 25.10.20 and
-// 26.10.2). The match is case-sensitive.
+// The values Centreon accepts for the enumerated resource filters. Any other value
+// is answered with HTTP 500, "all" for states included
+// (FindResourcesRequestValidator.php:87-111 in Centreon Web 25.10.20 and 26.10.2).
+// The match is case-sensitive. resourceTypes has no list here, because a Centreon
+// module can add a type (:159-164 there).
 var (
 	resourceStatuses    = []string{"OK", "UP", "WARNING", "DOWN", "CRITICAL", "UNREACHABLE", "UNKNOWN", "PENDING"}
 	resourceStatusTypes = []string{"hard", "soft"}
@@ -351,14 +352,14 @@ func buildResourceFilterOptions(in *ResourceFilterInput) ([]centreon.ListOption,
 	for _, f := range []struct {
 		name    string
 		values  []string
-		allowed []string // nil for a filter that takes names
+		allowed []string // nil when the values are not checked here
 		option  func(...string) centreon.ListOption
 	}{
 		// Not a search condition: Centreon maps monitoring_server_name to a column
 		// alias that SQL cannot filter on (DbReadResourceRepository.php:118, :203 and
 		// :1888-1910 in Centreon Web 25.10.20 and 26.10.2).
 		{"monitoringServer", []string{in.MonitoringServer}, nil, centreon.WithMonitoringServerNames},
-		{"resourceTypes", in.ResourceTypes, resourceTypes, centreon.WithResourceTypes},
+		{"resourceTypes", in.ResourceTypes, nil, centreon.WithResourceTypes},
 		{"statuses", in.Statuses, resourceStatuses, centreon.WithStatuses},
 		{"statusTypes", in.StatusTypes, resourceStatusTypes, centreon.WithStatusTypes},
 		{"states", in.States, resourceStates, centreon.WithStates},

@@ -2102,7 +2102,7 @@
           "type": "string"
         },
         "resourceTypes": {
-          "description": "Filter by resource type. Allowed: host, service, metaservice",
+          "description": "Filter by resource type: host, service, metaservice, or a type that a Centreon module adds, such as anomaly-detection",
           "items": {
             "type": "string"
           },
@@ -2267,7 +2267,7 @@
           "type": "integer"
         },
         "resourceTypes": {
-          "description": "Filter by resource type. Allowed: host, service, metaservice",
+          "description": "Filter by resource type: host, service, metaservice, or a type that a Centreon module adds, such as anomaly-detection",
           "items": {
             "type": "string"
           },

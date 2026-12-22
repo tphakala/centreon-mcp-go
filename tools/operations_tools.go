@@ -57,8 +57,7 @@ func RegisterOperationsTools(s *policy.Registrar, client *centreon.Client, logge
 const resourceTypeHost = "host"
 
 // resourceTypes is the set of resource types the Centreon write endpoints
-// behind the resource operation tools act on, and the types the resource list and
-// count tools filter on. Evidence: centreon/centreon
+// behind the resource operation tools act on. Evidence: centreon/centreon
 // dev-25.10.x at 5923ce6a, where Centreon\Domain\Monitoring\Resource defines
 // TYPE_SERVICE, TYPE_HOST and TYPE_META ("metaservice") and each of the
 // acknowledge, downtime, check, submit and comment endpoints has a TYPE_META
