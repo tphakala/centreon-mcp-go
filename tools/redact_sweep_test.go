@@ -350,9 +350,9 @@ var commandToolMethods = map[string]string{
 	"centreon_connector_list":    http.MethodGet,
 }
 
-// TestCommandTools_ErrorNeverEchoesCredentialOn2610 is the sweep for the tools the
-// grid stops at the version check: against a Centreon that reports 26.10.2, each
-// error kind answers the tool's own request, whose method it pins.
+// TestCommandTools_ErrorNeverEchoesCredentialOn2610 is the sweep for the command
+// and connector tools on 26.10, a version no kind of the grid reports: each error
+// kind answers the tool's own request, whose method it pins.
 func TestCommandTools_ErrorNeverEchoesCredentialOn2610(t *testing.T) {
 	for _, kind := range sweepResponses {
 		if kind == respOKEmpty {

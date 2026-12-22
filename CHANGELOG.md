@@ -16,9 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   26.10 or later and say so on an older server. Update returns the command as
   Centreon stored it; every update, whatever it changes, makes Centreon clear
   the descriptions of the command's arguments and macros. Duplicate returns the
-  copies and the sources that could not be copied. Centreon deletes a command
-  that is in use, and what used it is left without it, so the delete tool says
-  which users the counts of `centreon_command_list` cover (#146).
+  copies, which lack those descriptions too, and the sources that could not be
+  copied. Centreon deletes a command that is in use, and what used it is left
+  without it, so the delete tool says which users the counts of
+  `centreon_command_list` cover (#146).
 - `centreon_command_get` returns one command and `centreon_connector_list` lists
   the connectors a command can run through (#146).
 - `centreon_host_template_create`, `centreon_host_template_update`,
