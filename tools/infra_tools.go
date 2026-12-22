@@ -342,6 +342,9 @@ type commandHints map[int]string
 // commandNameTakenHint explains an HTTP 409 on a command write.
 const commandNameTakenHint = "a command with this name may already exist"
 
+// connectorMissingHint explains a refused connectorID on create.
+const connectorMissingHint = "the connector in connectorID may not exist"
+
 // commandReason classifies the error of a command tool, adding the version a
 // refused operation needs, or the hint for its HTTP status. Like redact.Reason it
 // emits only fixed text and the status, never Centreon's message.
@@ -404,10 +407,16 @@ func commandCreateHandlerFn(
 			Comment:     in.Comment,
 		})
 		if err != nil {
-			reason := commandReason(err, commandHints{
-				http.StatusConflict: commandNameTakenHint,
-				http.StatusNotFound: "the connector in connectorID may not exist",
-			})
+			hints := commandHints{http.StatusConflict: commandNameTakenHint}
+			if in.ConnectorID != 0 {
+				// An unknown connector is a 409 on Centreon 25.10
+				// (AddCommandValidation.php:123-131, CommandException.php:132-141 in
+				// 25.10.20) and a 404 on 26.10 (centreon-go-client v2.7.0
+				// commands.go:285-286).
+				hints[http.StatusConflict] += ", or " + connectorMissingHint
+				hints[http.StatusNotFound] = connectorMissingHint
+			}
+			reason := commandReason(err, hints)
 			logger.Error("failed: centreon_command_create", "error", reason, "name", in.Name)
 			res, anyVal := errorResult("failed to create command %q: %s", in.Name, reason)
 			return res, anyVal, nil

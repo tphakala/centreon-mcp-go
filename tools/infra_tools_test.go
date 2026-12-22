@@ -505,6 +505,10 @@ func TestCommandWrites_ErrorHints(t *testing.T) {
 		{"update missing connector or command", commandFake{status: http.StatusNotFound, body: body}, "centreon_command_update", map[string]any{"id": 7, "connectorID": 3}, "the command or the connector in connectorID does not exist"},
 		{"update refused value", commandFake{status: http.StatusBadRequest, body: body}, "centreon_command_update", map[string]any{"id": 7, "comment": "c"}, "at most isActivated"},
 		{"update name taken", commandFake{status: http.StatusConflict, body: body}, "centreon_command_update", map[string]any{"id": 7, "name": "x"}, "may already exist"},
+		{"create name taken", commandFake{status: http.StatusConflict, body: body}, "centreon_command_create", map[string]any{"name": "c", "type": "check", "commandLine": "run"}, "(HTTP 409); a command with this name may already exist"},
+		{"create conflict with connector", commandFake{status: http.StatusConflict, body: body}, "centreon_command_create", map[string]any{"name": "c", "type": "check", "commandLine": "run", "connectorID": 3}, "may already exist, or the connector in connectorID may not exist"},
+		{"create missing connector", commandFake{status: http.StatusNotFound, body: body}, "centreon_command_create", map[string]any{"name": "c", "type": "check", "commandLine": "run", "connectorID": 3}, "(HTTP 404); the connector in connectorID may not exist"},
+		{"create without connector answered with 404", commandFake{status: http.StatusNotFound, body: body}, "centreon_command_create", map[string]any{"name": "c", "type": "check", "commandLine": "run"}, "(HTTP 404)"},
 		{"create negative connector", commandFake{}, "centreon_command_create", map[string]any{"name": "c", "type": "check", "commandLine": "run", "connectorID": -1}, "connectorID must not be negative"},
 		{"update negative connector", commandFake{}, "centreon_command_update", map[string]any{"id": 7, "connectorID": -1}, "connectorID must not be negative"},
 		{"update on 25.10", commandFake{version: versions2510}, "centreon_command_update", map[string]any{"id": 7, "comment": "c"}, "newer Centreon version (26.10 or later)"},
@@ -516,6 +520,9 @@ func TestCommandWrites_ErrorHints(t *testing.T) {
 			text := textOf(t, res)
 			if !res.IsError || !strings.Contains(text, tc.want) {
 				t.Errorf("IsError = %v, text = %q, want an error with %q", res.IsError, text, tc.want)
+			}
+			if _, given := tc.args["connectorID"]; !given && tc.tool == "centreon_command_create" && strings.Contains(text, "connectorID") {
+				t.Errorf("text = %q names a connector that was not given", text)
 			}
 			if strings.Contains(text, serverText) || strings.Contains(logged, serverText) {
 				t.Errorf("Centreon's message leaked: text = %q, logs = %q", text, logged)
