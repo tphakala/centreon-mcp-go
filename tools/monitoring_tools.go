@@ -354,6 +354,10 @@ func buildResourceFilterOptions(in *ResourceFilterInput) ([]centreon.ListOption,
 		allowed []string // nil for a filter that takes names
 		option  func(...string) centreon.ListOption
 	}{
+		// Not a search condition: Centreon maps monitoring_server_name to a column
+		// alias that SQL cannot filter on (DbReadResourceRepository.php:118, :203 and
+		// :1888-1910 in Centreon Web 25.10.20 and 26.10.2).
+		{"monitoringServer", []string{in.MonitoringServer}, nil, centreon.WithMonitoringServerNames},
 		{"resourceTypes", in.ResourceTypes, resourceTypes, centreon.WithResourceTypes},
 		{"statuses", in.Statuses, resourceStatuses, centreon.WithStatuses},
 		{"statusTypes", in.StatusTypes, resourceStatusTypes, centreon.WithStatusTypes},
@@ -424,8 +428,8 @@ func versionSensitiveReason(err error) string {
 	return redact.Reason(err)
 }
 
-// buildResourceSearchFilter combines the optional name, host and poller filters in
-// a fixed order for deterministic output. It returns nil when no filter is set.
+// buildResourceSearchFilter combines the optional name and host filters in a fixed
+// order for deterministic output. It returns nil when no filter is set.
 func buildResourceSearchFilter(in *ResourceFilterInput) centreon.Filter {
 	var filters []centreon.Filter
 	if s := strings.TrimSpace(in.Search); s != "" {
@@ -433,9 +437,6 @@ func buildResourceSearchFilter(in *ResourceFilterInput) centreon.Filter {
 	}
 	if s := strings.TrimSpace(in.HostName); s != "" {
 		filters = append(filters, centreon.Lk("h.name", wrapLikePattern(s)))
-	}
-	if s := strings.TrimSpace(in.MonitoringServer); s != "" {
-		filters = append(filters, centreon.Eq("monitoring_server_name", s))
 	}
 	switch len(filters) {
 	case 0:

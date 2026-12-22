@@ -78,15 +78,20 @@ func TestBuildMonitoringResourceListOptions_HostNameUsesHName(t *testing.T) {
 	}
 }
 
-func TestBuildMonitoringResourceListOptions_MonitoringServerIsEq(t *testing.T) {
-	opts, err := buildMonitoringResourceListOptions(&MonitoringResourceListInput{MonitoringServer: "Central"})
+// TestBuildMonitoringResourceListOptions_MonitoringServerUsesItsParameter pins that
+// the poller filter goes out as monitoring_server_names. Centreon answers a search
+// on monitoring_server_name with HTTP 500.
+func TestBuildMonitoringResourceListOptions_MonitoringServerUsesItsParameter(t *testing.T) {
+	opts, err := buildMonitoringResourceListOptions(&MonitoringResourceListInput{MonitoringServer: " Central "})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	got := searchJSON(t, applyOpts(opts))
-	want := `{"monitoring_server_name":{"$eq":"Central"}}`
-	if got != want {
-		t.Errorf("search = %s, want %s", got, want)
+	o := applyOpts(opts)
+	if want := map[string][]string{"monitoring_server_names": {"Central"}}; !reflect.DeepEqual(o.ArrayFilters, want) {
+		t.Errorf("ArrayFilters = %#v, want %#v", o.ArrayFilters, want)
+	}
+	if o.Search != nil {
+		t.Errorf("Search = %v, want none", o.Search)
 	}
 }
 

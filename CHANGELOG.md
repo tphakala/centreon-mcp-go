@@ -126,6 +126,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `monitoringServer` on `centreon_monitoring_resource_list` filters by poller. It
+  asked Centreon to search a field that cannot be searched, which failed with
+  HTTP 500.
 - `search` on `centreon_acknowledgement_list`, `centreon_downtime_list`,
   `centreon_downtime_host_list` and `centreon_downtime_service_list` matches the
   comment, and on `centreon_downtime_list` the host name or the comment. It used
