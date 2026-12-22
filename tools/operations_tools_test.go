@@ -86,10 +86,10 @@ type resourceTool struct {
 
 // TestResourceOperationTools_ResourceValidation pins which resources reach Centreon:
 // each type with the parent it needs. Any other type, and a service without its
-// host, is refused before a request is made. It also pins that a success text claims
-// no more than that Centreon accepted the request, because Centreon answers success
-// for a resource it skipped. A submitted result is the exception: Centreon refuses
-// that one when it cannot find the resource.
+// host, is refused before a request is made. It also pins how each success text
+// starts: with Centreon accepting the request, because Centreon answers success for a
+// resource it skipped. A submitted result is the exception: Centreon refuses that one
+// when it cannot find the resource.
 func TestResourceOperationTools_ResourceValidation(t *testing.T) {
 	rec := &opRecorder{}
 	fake := httptest.NewServer(rec)

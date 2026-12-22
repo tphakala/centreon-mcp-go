@@ -36,7 +36,7 @@ func RegisterOperationsTools(s *policy.Registrar, client *centreon.Client, logge
 
 	addTool(s, policy.Write, &mcp.Tool{
 		Name:        "centreon_resource_check",
-		Description: "Force the monitoring engine to run an active check of a host or service right now instead of waiting for its next scheduled check, identifying the resource by type (host, service, or metaservice) and id, plus the parent host id for a service. Use this to refresh state on demand after a suspected recovery; use centreon_resource_submit instead to push an externally computed result rather than triggering the engine's own check. The check runs asynchronously and updates the resource's live status and output once it completes. Centreon reports success even when it skips a resource that does not exist or that the user may not check, so confirm with the last check time in centreon_monitoring_resource_list. Destructive: the new check result replaces the resource's current status and output. Writes to Centreon.",
+		Description: "Force the monitoring engine to run an active check of a host or service right now instead of waiting for its next scheduled check, identifying the resource by type (host, service, or metaservice) and id, plus the parent host id for a service. Use this to refresh state on demand after a suspected recovery; use centreon_resource_submit instead to push an externally computed result rather than triggering the engine's own check. The check runs asynchronously and updates the resource's live status and output once it completes. Centreon reports success even when it skips a host or service that does not exist, or a resource the user may not check, so confirm with the last check time in centreon_monitoring_resource_list. Destructive: the new check result replaces the resource's current status and output. Writes to Centreon.",
 		Annotations: forceCheckTool("Force resource check"),
 	}, bulkCheckHandler(client, logger))
 
@@ -48,7 +48,7 @@ func RegisterOperationsTools(s *policy.Registrar, client *centreon.Client, logge
 
 	addTool(s, policy.Write, &mcp.Tool{
 		Name:        "centreon_resource_comment",
-		Description: "Attach a free-text comment to a monitored host or service to record context for operators, identifying the resource by type (host, service, or metaservice) and id, plus the parent host id for a service. Use this to annotate a resource without changing its state; use centreon_resource_acknowledge instead when you also want to suppress notifications for an active problem. The comment appears in the resource timeline and does not affect checks or alerting. Centreon reports success even when it cannot find the resource and adds nothing, so confirm a comment on a host or service with centreon_monitoring_host_timeline or centreon_monitoring_service_timeline. Writes to Centreon.",
+		Description: "Attach a free-text comment to a monitored host or service to record context for operators, identifying the resource by type (host, service, or metaservice) and id, plus the parent host id for a service. Use this to annotate a resource without changing its state; use centreon_resource_acknowledge instead when you also want to suppress notifications for an active problem. The comment appears in the resource timeline and does not affect checks or alerting. Centreon reports success even when it cannot find the host or service and adds nothing, so confirm with centreon_monitoring_host_timeline or centreon_monitoring_service_timeline. Writes to Centreon.",
 		Annotations: createTool("Comment on resource"),
 	}, bulkCommentHandler(client, logger))
 }
@@ -72,10 +72,8 @@ var resourceTypes = []string{resourceTypeHost, resourceTypeService, "metaservice
 
 // validateResource refuses a resource that Centreon cannot find, before any request
 // is made: a type outside resourceTypes, and a service without its host. Centreon
-// finds a service by both IDs. Without the host it would answer a comment with
-// success and add nothing (CommentService.php:307), and fail for the others without
-// naming what is missing (ResourceService.php:42; both in Centreon Web 25.10.20 and
-// 26.10.2).
+// looks a service up by both IDs, and answers a comment with success even when it
+// found none (CommentService.php:307 in Centreon Web 25.10.20 and 26.10.2).
 func validateResource(t string, parentID int) error {
 	if !slices.Contains(resourceTypes, t) {
 		return fmt.Errorf("invalid type %q: must be one of %s", t, strings.Join(resourceTypes, ", "))

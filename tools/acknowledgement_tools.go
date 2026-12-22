@@ -44,13 +44,13 @@ func RegisterAcknowledgementTools(s *policy.Registrar, client *centreon.Client, 
 
 	addTool(s, policy.Write, &mcp.Tool{
 		Name:        "centreon_acknowledgement_service_create",
-		Description: "Acknowledge a warning, critical, or unknown service on a host, identified by hostID and serviceID, so Centreon marks the problem as handled and stops resending its notifications. Use this for a single service; to acknowledge the whole host use centreon_acknowledgement_host_create, and to clear an existing service acknowledgement use centreon_acknowledgement_service_cancel. Requires hostID, serviceID, and a comment; optional flags set sticky (stays until recovery), notify contacts, and persistent comment. Writes to Centreon.",
+		Description: "Acknowledge a warning, critical, or unknown service on a host, identified by hostID and serviceID, so Centreon marks the problem as handled and stops resending its notifications. Use this for a single service; to acknowledge the host itself, or with withServices also every service on it, use centreon_acknowledgement_host_create, and to clear an existing service acknowledgement use centreon_acknowledgement_service_cancel. Requires hostID, serviceID, and a comment; optional flags set sticky (stays until recovery), notify contacts, and persistent comment. Writes to Centreon.",
 		Annotations: createTool("Acknowledge service problem"),
 	}, acknowledgementServiceCreateHandler(client, logger))
 
 	addTool(s, policy.Delete, &mcp.Tool{
 		Name:        "centreon_acknowledgement_host_cancel",
-		Description: "Remove the current acknowledgement from a host, identified by hostID, which re-enables normal problem notifications while the host is still down or unreachable. The acknowledgements of its services stay in place, also those made together with the host through withServices; to remove those of every service as well use centreon_resource_acknowledgement_cancel with withServices. Use this to reverse centreon_acknowledgement_host_create for the host alone; to clear a service acknowledgement instead use centreon_acknowledgement_service_cancel. Requires only hostID and takes no comment. Destructive: the removed acknowledgement cannot be restored, only created again. Writes to Centreon.",
+		Description: "Remove the current acknowledgement from a host, identified by hostID, which re-enables normal problem notifications while the host is still down or unreachable. The acknowledgements of its services stay in place, also those made together with the host through withServices; to remove those of every service as well, including ones made separately, use centreon_resource_acknowledgement_cancel with withServices. Use this to reverse centreon_acknowledgement_host_create for the host alone; to clear a service acknowledgement instead use centreon_acknowledgement_service_cancel. Requires only hostID and takes no comment. Destructive: the removed acknowledgement cannot be restored, only created again. Writes to Centreon.",
 		Annotations: deleteTool("Cancel host acknowledgement"),
 	}, acknowledgementHostCancelHandler(client, logger))
 

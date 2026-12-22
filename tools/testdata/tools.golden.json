@@ -28,7 +28,7 @@
   {
     "name": "centreon_acknowledgement_host_cancel",
     "title": "",
-    "description": "Remove the current acknowledgement from a host, identified by hostID, which re-enables normal problem notifications while the host is still down or unreachable. The acknowledgements of its services stay in place, also those made together with the host through withServices; to remove those of every service as well use centreon_resource_acknowledgement_cancel with withServices. Use this to reverse centreon_acknowledgement_host_create for the host alone; to clear a service acknowledgement instead use centreon_acknowledgement_service_cancel. Requires only hostID and takes no comment. Destructive: the removed acknowledgement cannot be restored, only created again. Writes to Centreon.",
+    "description": "Remove the current acknowledgement from a host, identified by hostID, which re-enables normal problem notifications while the host is still down or unreachable. The acknowledgements of its services stay in place, also those made together with the host through withServices; to remove those of every service as well, including ones made separately, use centreon_resource_acknowledgement_cancel with withServices. Use this to reverse centreon_acknowledgement_host_create for the host alone; to clear a service acknowledgement instead use centreon_acknowledgement_service_cancel. Requires only hostID and takes no comment. Destructive: the removed acknowledgement cannot be restored, only created again. Writes to Centreon.",
     "annotations": {
       "title": "Cancel host acknowledgement",
       "readOnlyHint": false,
@@ -197,7 +197,7 @@
   {
     "name": "centreon_acknowledgement_service_create",
     "title": "",
-    "description": "Acknowledge a warning, critical, or unknown service on a host, identified by hostID and serviceID, so Centreon marks the problem as handled and stops resending its notifications. Use this for a single service; to acknowledge the whole host use centreon_acknowledgement_host_create, and to clear an existing service acknowledgement use centreon_acknowledgement_service_cancel. Requires hostID, serviceID, and a comment; optional flags set sticky (stays until recovery), notify contacts, and persistent comment. Writes to Centreon.",
+    "description": "Acknowledge a warning, critical, or unknown service on a host, identified by hostID and serviceID, so Centreon marks the problem as handled and stops resending its notifications. Use this for a single service; to acknowledge the host itself, or with withServices also every service on it, use centreon_acknowledgement_host_create, and to clear an existing service acknowledgement use centreon_acknowledgement_service_cancel. Requires hostID, serviceID, and a comment; optional flags set sticky (stays until recovery), notify contacts, and persistent comment. Writes to Centreon.",
     "annotations": {
       "title": "Acknowledge service problem",
       "readOnlyHint": false,
@@ -703,7 +703,7 @@
   {
     "name": "centreon_downtime_host_create",
     "title": "",
-    "description": "Schedule a maintenance window on one host so its notifications are suppressed between a start and end time, optionally covering every service on the host. Use this for host-level downtime; schedule a single service instead with centreon_downtime_service_create, and remove a window with centreon_downtime_host_cancel or centreon_downtime_cancel. Requires hostID, a comment, and RFC3339 startTime and endTime with endTime after startTime; set isFixed for a fixed window or supply duration in seconds for a flexible one, and set withServices to include all of the host's services. Each service then gets a window of its own, which centreon_downtime_host_cancel leaves in place: find those in centreon_downtime_list by the comment, the host_id, and the times, and cancel them by ID with centreon_downtime_cancel. Writes to Centreon.",
+    "description": "Schedule a maintenance window on one host so its notifications are suppressed between a start and end time, optionally covering every service on the host. Use this for host-level downtime; schedule a single service instead with centreon_downtime_service_create, and remove a window with centreon_downtime_cancel, or every window of the host itself with centreon_downtime_host_cancel. Requires hostID, a comment, and RFC3339 startTime and endTime with endTime after startTime; set isFixed for a fixed window or supply duration in seconds for a flexible one, and set withServices to include all of the host's services. Each service then gets a window of its own, which centreon_downtime_host_cancel leaves in place: find those in centreon_downtime_list by the comment, the host_id, and the times, and cancel them by ID with centreon_downtime_cancel. Writes to Centreon.",
     "annotations": {
       "title": "Schedule host downtime",
       "readOnlyHint": false,
@@ -756,7 +756,7 @@
   {
     "name": "centreon_downtime_host_list",
     "title": "",
-    "description": "List the scheduled maintenance windows attached to one host identified by its host ID. Use this to scope results to a single host; list every window platform-wide with centreon_downtime_list, or restrict to one service on the host with centreon_downtime_service_list. Paginated (page 1, limit 30, max 100 per page) with an optional search on the comment. Read-only.",
+    "description": "List the scheduled maintenance windows of one host itself, identified by its host ID; those of its services are not included. Use this to scope results to a single host; list the windows of one of its services with centreon_downtime_service_list, or every window platform-wide, services included, with centreon_downtime_list. Paginated (page 1, limit 30, max 100 per page) with an optional search on the comment. Read-only.",
     "annotations": {
       "title": "List host downtimes",
       "readOnlyHint": true,
@@ -825,7 +825,7 @@
   {
     "name": "centreon_downtime_service_cancel",
     "title": "",
-    "description": "Cancel every scheduled maintenance window currently attached to one service, identified by its host ID and service ID, restoring that service's notifications. Use this to clear a service in bulk; clear the whole host with centreon_downtime_host_cancel, or remove a single window by ID with centreon_downtime_cancel. Removes all of the service's downtimes in one call. Destructive: the cancelled downtimes cannot be restored, only scheduled again. Writes to Centreon.",
+    "description": "Cancel every scheduled maintenance window currently attached to one service, identified by its host ID and service ID, restoring that service's notifications. Use this to clear a service in bulk; clear the windows of the host itself with centreon_downtime_host_cancel, or remove a single window by ID with centreon_downtime_cancel. Removes all of the service's downtimes in one call. Destructive: the cancelled downtimes cannot be restored, only scheduled again. Writes to Centreon.",
     "annotations": {
       "title": "Cancel service downtimes",
       "readOnlyHint": false,
@@ -856,7 +856,7 @@
   {
     "name": "centreon_downtime_service_create",
     "title": "",
-    "description": "Schedule a maintenance window on one service, identified by its host ID and service ID, so only that service's notifications are suppressed between a start and end time. Use this for a single service; cover an entire host with centreon_downtime_host_create, and remove a window with centreon_downtime_service_cancel or centreon_downtime_cancel. Requires hostID, serviceID, a comment, and RFC3339 startTime and endTime with endTime after startTime; set isFixed for a fixed window or supply duration in seconds for a flexible one. Writes to Centreon.",
+    "description": "Schedule a maintenance window on one service, identified by its host ID and service ID, so only that service's notifications are suppressed between a start and end time. Use this for a single service; cover an entire host with centreon_downtime_host_create, and remove a window with centreon_downtime_cancel, or every window of the service with centreon_downtime_service_cancel. Requires hostID, serviceID, a comment, and RFC3339 startTime and endTime with endTime after startTime; set isFixed for a fixed window or supply duration in seconds for a flexible one. Writes to Centreon.",
     "annotations": {
       "title": "Schedule service downtime",
       "readOnlyHint": false,
@@ -910,7 +910,7 @@
   {
     "name": "centreon_downtime_service_list",
     "title": "",
-    "description": "List the scheduled maintenance windows attached to one service, identified by its host ID and service ID together. Use this to scope results to a single service; widen to every window on the host with centreon_downtime_host_list or the whole platform with centreon_downtime_list. Paginated (page 1, limit 30, max 100 per page) with an optional search on the comment. Read-only.",
+    "description": "List the scheduled maintenance windows attached to one service, identified by its host ID and service ID together. Use this to scope results to a single service; see the windows of the host itself with centreon_downtime_host_list, or widen to the whole platform with centreon_downtime_list. Paginated (page 1, limit 30, max 100 per page) with an optional search on the comment. Read-only.",
     "annotations": {
       "title": "List service downtimes",
       "readOnlyHint": true,
@@ -2960,7 +2960,7 @@
   {
     "name": "centreon_resource_check",
     "title": "",
-    "description": "Force the monitoring engine to run an active check of a host or service right now instead of waiting for its next scheduled check, identifying the resource by type (host, service, or metaservice) and id, plus the parent host id for a service. Use this to refresh state on demand after a suspected recovery; use centreon_resource_submit instead to push an externally computed result rather than triggering the engine's own check. The check runs asynchronously and updates the resource's live status and output once it completes. Centreon reports success even when it skips a resource that does not exist or that the user may not check, so confirm with the last check time in centreon_monitoring_resource_list. Destructive: the new check result replaces the resource's current status and output. Writes to Centreon.",
+    "description": "Force the monitoring engine to run an active check of a host or service right now instead of waiting for its next scheduled check, identifying the resource by type (host, service, or metaservice) and id, plus the parent host id for a service. Use this to refresh state on demand after a suspected recovery; use centreon_resource_submit instead to push an externally computed result rather than triggering the engine's own check. The check runs asynchronously and updates the resource's live status and output once it completes. Centreon reports success even when it skips a host or service that does not exist, or a resource the user may not check, so confirm with the last check time in centreon_monitoring_resource_list. Destructive: the new check result replaces the resource's current status and output. Writes to Centreon.",
     "annotations": {
       "title": "Force resource check",
       "readOnlyHint": false,
@@ -2995,7 +2995,7 @@
   {
     "name": "centreon_resource_comment",
     "title": "",
-    "description": "Attach a free-text comment to a monitored host or service to record context for operators, identifying the resource by type (host, service, or metaservice) and id, plus the parent host id for a service. Use this to annotate a resource without changing its state; use centreon_resource_acknowledge instead when you also want to suppress notifications for an active problem. The comment appears in the resource timeline and does not affect checks or alerting. Centreon reports success even when it cannot find the resource and adds nothing, so confirm a comment on a host or service with centreon_monitoring_host_timeline or centreon_monitoring_service_timeline. Writes to Centreon.",
+    "description": "Attach a free-text comment to a monitored host or service to record context for operators, identifying the resource by type (host, service, or metaservice) and id, plus the parent host id for a service. Use this to annotate a resource without changing its state; use centreon_resource_acknowledge instead when you also want to suppress notifications for an active problem. The comment appears in the resource timeline and does not affect checks or alerting. Centreon reports success even when it cannot find the host or service and adds nothing, so confirm with centreon_monitoring_host_timeline or centreon_monitoring_service_timeline. Writes to Centreon.",
     "annotations": {
       "title": "Comment on resource",
       "readOnlyHint": false,

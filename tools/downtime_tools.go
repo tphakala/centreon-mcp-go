@@ -33,25 +33,25 @@ func RegisterDowntimeTools(s *policy.Registrar, client *centreon.Client, logger 
 
 	addTool(s, policy.Read, &mcp.Tool{
 		Name:        "centreon_downtime_host_list",
-		Description: "List the scheduled maintenance windows attached to one host identified by its host ID. Use this to scope results to a single host; list every window platform-wide with centreon_downtime_list, or restrict to one service on the host with centreon_downtime_service_list. Paginated (page 1, limit 30, max 100 per page) with an optional search on the comment. Read-only.",
+		Description: "List the scheduled maintenance windows of one host itself, identified by its host ID; those of its services are not included. Use this to scope results to a single host; list the windows of one of its services with centreon_downtime_service_list, or every window platform-wide, services included, with centreon_downtime_list. Paginated (page 1, limit 30, max 100 per page) with an optional search on the comment. Read-only.",
 		Annotations: readOnlyTool("List host downtimes"),
 	}, downtimeHostListHandler(client, logger))
 
 	addTool(s, policy.Read, &mcp.Tool{
 		Name:        "centreon_downtime_service_list",
-		Description: "List the scheduled maintenance windows attached to one service, identified by its host ID and service ID together. Use this to scope results to a single service; widen to every window on the host with centreon_downtime_host_list or the whole platform with centreon_downtime_list. Paginated (page 1, limit 30, max 100 per page) with an optional search on the comment. Read-only.",
+		Description: "List the scheduled maintenance windows attached to one service, identified by its host ID and service ID together. Use this to scope results to a single service; see the windows of the host itself with centreon_downtime_host_list, or widen to the whole platform with centreon_downtime_list. Paginated (page 1, limit 30, max 100 per page) with an optional search on the comment. Read-only.",
 		Annotations: readOnlyTool("List service downtimes"),
 	}, downtimeServiceListHandler(client, logger))
 
 	addTool(s, policy.Write, &mcp.Tool{
 		Name:        "centreon_downtime_host_create",
-		Description: "Schedule a maintenance window on one host so its notifications are suppressed between a start and end time, optionally covering every service on the host. Use this for host-level downtime; schedule a single service instead with centreon_downtime_service_create, and remove a window with centreon_downtime_host_cancel or centreon_downtime_cancel. Requires hostID, a comment, and RFC3339 startTime and endTime with endTime after startTime; set isFixed for a fixed window or supply duration in seconds for a flexible one, and set withServices to include all of the host's services. Each service then gets a window of its own, which centreon_downtime_host_cancel leaves in place: find those in centreon_downtime_list by the comment, the host_id, and the times, and cancel them by ID with centreon_downtime_cancel. Writes to Centreon.",
+		Description: "Schedule a maintenance window on one host so its notifications are suppressed between a start and end time, optionally covering every service on the host. Use this for host-level downtime; schedule a single service instead with centreon_downtime_service_create, and remove a window with centreon_downtime_cancel, or every window of the host itself with centreon_downtime_host_cancel. Requires hostID, a comment, and RFC3339 startTime and endTime with endTime after startTime; set isFixed for a fixed window or supply duration in seconds for a flexible one, and set withServices to include all of the host's services. Each service then gets a window of its own, which centreon_downtime_host_cancel leaves in place: find those in centreon_downtime_list by the comment, the host_id, and the times, and cancel them by ID with centreon_downtime_cancel. Writes to Centreon.",
 		Annotations: createTool("Schedule host downtime"),
 	}, downtimeHostCreateHandler(client, logger))
 
 	addTool(s, policy.Write, &mcp.Tool{
 		Name:        "centreon_downtime_service_create",
-		Description: "Schedule a maintenance window on one service, identified by its host ID and service ID, so only that service's notifications are suppressed between a start and end time. Use this for a single service; cover an entire host with centreon_downtime_host_create, and remove a window with centreon_downtime_service_cancel or centreon_downtime_cancel. Requires hostID, serviceID, a comment, and RFC3339 startTime and endTime with endTime after startTime; set isFixed for a fixed window or supply duration in seconds for a flexible one. Writes to Centreon.",
+		Description: "Schedule a maintenance window on one service, identified by its host ID and service ID, so only that service's notifications are suppressed between a start and end time. Use this for a single service; cover an entire host with centreon_downtime_host_create, and remove a window with centreon_downtime_cancel, or every window of the service with centreon_downtime_service_cancel. Requires hostID, serviceID, a comment, and RFC3339 startTime and endTime with endTime after startTime; set isFixed for a fixed window or supply duration in seconds for a flexible one. Writes to Centreon.",
 		Annotations: createTool("Schedule service downtime"),
 	}, downtimeServiceCreateHandler(client, logger))
 
@@ -63,7 +63,7 @@ func RegisterDowntimeTools(s *policy.Registrar, client *centreon.Client, logger 
 
 	addTool(s, policy.Delete, &mcp.Tool{
 		Name:        "centreon_downtime_service_cancel",
-		Description: "Cancel every scheduled maintenance window currently attached to one service, identified by its host ID and service ID, restoring that service's notifications. Use this to clear a service in bulk; clear the whole host with centreon_downtime_host_cancel, or remove a single window by ID with centreon_downtime_cancel. Removes all of the service's downtimes in one call. Destructive: the cancelled downtimes cannot be restored, only scheduled again. Writes to Centreon.",
+		Description: "Cancel every scheduled maintenance window currently attached to one service, identified by its host ID and service ID, restoring that service's notifications. Use this to clear a service in bulk; clear the windows of the host itself with centreon_downtime_host_cancel, or remove a single window by ID with centreon_downtime_cancel. Removes all of the service's downtimes in one call. Destructive: the cancelled downtimes cannot be restored, only scheduled again. Writes to Centreon.",
 		Annotations: deleteTool("Cancel service downtimes"),
 	}, downtimeServiceCancelHandler(client, logger))
 }
@@ -266,7 +266,7 @@ func downtimeHostCancelHandler(client *centreon.Client, logger *slog.Logger) fun
 			res, anyVal := errorResult("failed to cancel downtimes for host %d: %s", in.HostID, reason)
 			return res, anyVal, nil
 		}
-		res, anyVal := successResult(logger, "centreon_downtime_host_cancel", "Downtime cancelled for host %d", in.HostID)
+		res, anyVal := successResult(logger, "centreon_downtime_host_cancel", "Cancelled every open downtime of host %d itself, if there was one; those of its services stay in place", in.HostID)
 		return res, anyVal, nil
 	}
 }
@@ -280,7 +280,7 @@ func downtimeServiceCancelHandler(client *centreon.Client, logger *slog.Logger) 
 			res, anyVal := errorResult("failed to cancel downtimes for service (host=%d, service=%d): %s", in.HostID, in.ServiceID, reason)
 			return res, anyVal, nil
 		}
-		res, anyVal := successResult(logger, "centreon_downtime_service_cancel", "Downtime cancelled for service %d on host %d", in.ServiceID, in.HostID)
+		res, anyVal := successResult(logger, "centreon_downtime_service_cancel", "Cancelled every open downtime of service %d on host %d, if there was one", in.ServiceID, in.HostID)
 		return res, anyVal, nil
 	}
 }
