@@ -473,6 +473,20 @@ func TestCommandUpdate_SendsSetFieldsAndReturnsStoredCommand(t *testing.T) {
 	}
 }
 
+// TestCommandUpdate_NoFieldsSendsNothing pins that an update without a field to
+// change makes no request: Centreon rewrites the command on every PATCH, an empty
+// one included, and clears the descriptions of its arguments and macros.
+func TestCommandUpdate_NoFieldsSendsNothing(t *testing.T) {
+	f := &commandFake{status: http.StatusOK, body: `{"id":7,"name":"c","type":"Check","command_line":"run","is_activated":true}`}
+	res, _ := callCommandTool(t, f, "centreon_command_update", map[string]any{"id": 7})
+	if text := textOf(t, res); res.IsError || text != "No changes for command 7" {
+		t.Errorf("IsError = %v, text = %q, want the no-change result", res.IsError, text)
+	}
+	if f.requests != 0 {
+		t.Errorf("%d commands requests, want none", f.requests)
+	}
+}
+
 // TestCommandWrites_ErrorHints pins the text a caller gets when Centreon refuses a
 // command write: which object is missing, why a value was refused, and that an
 // older Centreon is a version problem that sends no commands request. Centreon's
@@ -493,7 +507,7 @@ func TestCommandWrites_ErrorHints(t *testing.T) {
 		{"update name taken", commandFake{status: http.StatusConflict, body: body}, "centreon_command_update", map[string]any{"id": 7, "name": "x"}, "may already exist"},
 		{"create negative connector", commandFake{}, "centreon_command_create", map[string]any{"name": "c", "type": "check", "commandLine": "run", "connectorID": -1}, "connectorID must not be negative"},
 		{"update negative connector", commandFake{}, "centreon_command_update", map[string]any{"id": 7, "connectorID": -1}, "connectorID must not be negative"},
-		{"update on 25.10", commandFake{version: versions2510}, "centreon_command_update", map[string]any{"id": 7}, "newer Centreon version (26.10 or later)"},
+		{"update on 25.10", commandFake{version: versions2510}, "centreon_command_update", map[string]any{"id": 7, "comment": "c"}, "newer Centreon version (26.10 or later)"},
 		{"delete from monitoring connector", commandFake{status: http.StatusBadRequest, body: body}, "centreon_command_delete", map[string]any{"id": 7}, "refuses to delete a command from a monitoring connector"},
 		{"duplicate without ids", commandFake{}, "centreon_command_duplicate", map[string]any{"ids": []int{}}, "at least one command ID"},
 	} {

@@ -41,7 +41,7 @@ func RegisterInfraTools(s *policy.Registrar, client *centreon.Client, logger *sl
 
 	addTool(s, policy.Write, &mcp.Tool{
 		Name:        "centreon_command_update",
-		Description: "Modify selected fields of an existing command (name, command line, shell flag, active flag, connector, or comment), leaving unspecified fields untouched, and return the command as Centreon stored it. Use this to correct a command in place, which affects every host, service, and template that uses it; to try a change on a copy first use centreon_command_duplicate, and to add a new command use centreon_command_create. Needs Centreon 26.10 or later. Requires id. The type cannot be changed. Centreon trims the name and turns spaces inside it into underscores, so read the stored name from the result; a name another command uses fails with HTTP 409. A command that comes from a monitoring connector (is_from_monitoring_connector) accepts at most a change of isActivated. The change stays configuration-only until pushed live with centreon_poller_apply. Destructive: the values it replaces cannot be restored, so read them first with centreon_command_get. Writes to Centreon.",
+		Description: "Modify selected fields of an existing command (name, command line, shell flag, active flag, connector, or comment) and return the command as Centreon stored it. Fields you leave out keep their value, with two exceptions on every update: Centreon clears the descriptions stored for the command's arguments and macros, which no tool here can show or restore, and it trims the name and turns spaces inside it into underscores. Use this to correct a command in place, which affects every host, service, and template that uses it; to try a change on a copy first use centreon_command_duplicate, and to add a new command use centreon_command_create. Needs Centreon 26.10 or later. Requires id and at least one field to change. The type cannot be changed. Read the stored name from the result; a name another command uses fails with HTTP 409. A command that comes from a monitoring connector (is_from_monitoring_connector) accepts at most a change of isActivated. The change stays configuration-only until pushed live with centreon_poller_apply. Destructive: the values it replaces cannot be restored, so read the current ones first with centreon_command_get, which does not return those descriptions. Writes to Centreon.",
 		Annotations: updateTool("Update command"),
 	}, commandUpdateHandler(client, logger))
 
@@ -421,9 +421,10 @@ func commandCreateHandler(client *centreon.Client, logger *slog.Logger) func(ctx
 	return commandCreateHandlerFn(client.Commands.Create, logger)
 }
 
-// commandUpdateHandler implements centreon_command_update. The stored command goes
-// back inside the fence, because Centreon rewrites the name; only the ID is logged,
-// because the command line can carry credentials.
+// commandUpdateHandler implements centreon_command_update. A call that sets no field
+// sends nothing. Otherwise the stored command goes back inside the fence, because
+// Centreon rewrites the name. Only the ID is logged, because the command line can
+// carry credentials.
 func commandUpdateHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in UpdateCommandInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in UpdateCommandInput) (*mcp.CallToolResult, any, error) {
 		logger.Info("centreon_command_update", "id", in.ID)
@@ -432,14 +433,22 @@ func commandUpdateHandler(client *centreon.Client, logger *slog.Logger) func(ctx
 			res, anyVal := errorResult("failed to update command %d: %s", in.ID, negativeConnectorMsg)
 			return res, anyVal, nil
 		}
-		cmd, err := client.Commands.Update(ctx, in.ID, &centreon.UpdateCommandRequest{
+		change := centreon.UpdateCommandRequest{
 			Name:        in.Name,
 			CommandLine: in.CommandLine,
 			IsShell:     in.IsShell,
 			IsActivated: in.IsActivated,
 			Comment:     in.Comment,
 			ConnectorID: in.ConnectorID,
-		})
+		}
+		if change == (centreon.UpdateCommandRequest{}) {
+			// Not sent: Centreon rewrites the argument and macro rows without their
+			// descriptions on every PATCH, an empty one included
+			// (DbalCommandRepository.php:410-456 in Centreon Web 26.10.2).
+			res, anyVal := successResult(logger, "centreon_command_update", "No changes for command %d", in.ID)
+			return res, anyVal, nil
+		}
+		cmd, err := client.Commands.Update(ctx, in.ID, &change)
 		if err != nil {
 			// A 404 is a *NotFoundError for the command unless the request set a
 			// connector: then either may be missing (centreon-go-client v2.7.0

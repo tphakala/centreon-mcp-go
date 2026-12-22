@@ -221,11 +221,13 @@ func checkSweepFixtures(t *testing.T) {
 
 // sweepArgOverrides supplies argument values a handler validates before it calls
 // Centreon (resource type, lookup filter, RFC3339 times with end after start,
-// command type). Without them the call ends in a local validation error and the
-// sink under test never runs.
+// command type, ids to copy) or without which it has nothing to send (a command
+// update). Without them the call ends before a request and the sink under test
+// never runs.
 var sweepArgOverrides = map[string]map[string]any{
 	"centreon_command_create":                  {"type": "check"},
 	"centreon_command_duplicate":               {"ids": []any{1}},
+	"centreon_command_update":                  {"comment": "x"},
 	"centreon_downtime_host_create":            {"startTime": "2030-01-01T00:00:00Z", "endTime": "2030-01-01T01:00:00Z"},
 	"centreon_downtime_service_create":         {"startTime": "2030-01-01T00:00:00Z", "endTime": "2030-01-01T01:00:00Z"},
 	"centreon_monitoring_resource_lookup":      {"filter": "hostGroups"},
