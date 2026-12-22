@@ -59,15 +59,36 @@ type UpdateUserInput struct {
 
 // FilterCriterionInput is one criterion of a user filter. It has the fields and
 // JSON tags of centreon.FilterCriteria, which carries no jsonschema tags, so the
-// tool's input schema can describe each one. The client documents the element
-// field names as not yet verified against a populated filter on 25.10
-// (centreon-go-client v2.6.0 user_filters.go:18-20), so the descriptions do not
-// claim specific names.
+// tool's input schema can describe each one.
 type FilterCriterionInput struct {
-	Name       string `json:"name"                 jsonschema:"Criterion name as Centreon stores it in a user filter"`
-	Type       string `json:"type"                 jsonschema:"Criterion type as Centreon stores it in a user filter"`
-	Value      any    `json:"value"                jsonschema:"Criterion value: a string, a number, or a list, in the shape Centreon expects for the criterion"`
-	ObjectType string `json:"object_type,omitzero" jsonschema:"Optional object type the criterion applies to"`
+	Name       string                 `json:"name"                  jsonschema:"Criterion name as Centreon stores it in a user filter"`
+	Type       string                 `json:"type"                  jsonschema:"Criterion type as Centreon stores it in a user filter"`
+	Value      any                    `json:"value"                 jsonschema:"Criterion value: a string, an integer, an object, a list or null, in the shape Centreon expects for the criterion; Centreon refuses a boolean"`
+	ObjectType string                 `json:"object_type,omitzero"  jsonschema:"Optional object type the criterion applies to"`
+	SearchData *FilterSearchDataInput `json:"search_data,omitempty" jsonschema:"Optional search data stored with the criterion, in the form centreon_user_filter_list returns it"`
+}
+
+// FilterSearchDataInput is the search data of a user filter criterion, with the
+// fields and JSON tags of centreon.FilterSearchData.
+type FilterSearchDataInput struct {
+	Field  string           `json:"field"  jsonschema:"Field the search applies to"`
+	ID     string           `json:"id"     jsonschema:"Search ID"`
+	Type   string           `json:"type"   jsonschema:"Search type"`
+	Values []map[string]any `json:"values" jsonschema:"Selected values; Centreon requires the keys id (string), value (string) and valueId (integer) in each one"`
+}
+
+// toFilterCriteria converts c to the client type. Struct conversions ignore tags
+// but need the same fields, so a field added to centreon.FilterCriteria or
+// centreon.FilterSearchData breaks the build here instead of being dropped
+// silently.
+func toFilterCriteria(c FilterCriterionInput) centreon.FilterCriteria {
+	return centreon.FilterCriteria(struct {
+		Name       string
+		Type       string
+		Value      any
+		ObjectType string
+		SearchData *centreon.FilterSearchData
+	}{c.Name, c.Type, c.Value, c.ObjectType, (*centreon.FilterSearchData)(c.SearchData)})
 }
 
 // CreateUserFilterInput is the input for the centreon_user_filter_create tool.
@@ -135,11 +156,9 @@ func userFilterListHandler(client *centreon.Client, logger *slog.Logger) func(ct
 func userFilterCreateHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in CreateUserFilterInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in CreateUserFilterInput) (*mcp.CallToolResult, any, error) {
 		logger.Info("centreon_user_filter_create", "name", in.Name)
-		// A struct conversion ignores tags, so a field added to the client type
-		// breaks the build here instead of being dropped silently.
 		criteria := make([]centreon.FilterCriteria, len(in.Criteria))
 		for i, c := range in.Criteria {
-			criteria[i] = centreon.FilterCriteria(c)
+			criteria[i] = toFilterCriteria(c)
 		}
 		id, err := client.UserFilters.Create(ctx, centreon.CreateUserFilterRequest{
 			Name:     in.Name,

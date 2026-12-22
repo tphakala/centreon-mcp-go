@@ -103,6 +103,11 @@ func TestReason(t *testing.T) {
 			"search or list option not supported by this Centreon version",
 		},
 		{
+			"requires newer centreon",
+			fmt.Errorf("%w: CommandService.Update needs Centreon 26.10 or later; the server runs %s", centreon.ErrRequiresNewerCentreon, secret),
+			"operation or field needs a newer Centreon version",
+		},
+		{
 			"unknown fails closed",
 			errors.New(`Get "https://` + user + ":" + secret + `@x": boom`),
 			"request failed",

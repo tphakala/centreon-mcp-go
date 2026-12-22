@@ -28,13 +28,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   templates in the given order, with an empty list removing all of them.
   Deleting a locked service template fails with HTTP 500 in Centreon, and
   the tool says so instead of reporting an outage.
+- `centreon_user_filter_create` takes `search_data` on a criterion, and
+  `centreon_user_filter_list` returns it for the criteria that have one.
 
 ### Changed
 
 - In HTTP env mode the MCP server and its tool registry are built once at
   startup and shared by every session, instead of once per session. Gateway
   mode still builds one per session from that session's headers (#94).
-- Updated `centreon-go-client` to v2.6.0.
+- Updated `centreon-go-client` to v2.7.0.
+- Recent Centreon releases, 25.10.20 and 26.10.2 among them, stop counting the
+  matches of `centreon_monitoring_resource_list` at 1000 and report a total of
+  1000. `meta` now carries `"is_approximate": true` when they did.
 - The MCP Go SDK is updated to v1.9.1, along with the indirect
   `github.com/google/jsonschema-go`, `golang.org/x/sys` and
   `golang.org/x/tools` modules.
@@ -90,6 +95,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `centreon_monitoring_resource_host_get` and
+  `centreon_monitoring_resource_service_get` fill `is_in_flapping`,
+  `has_active_checks_enabled`, `has_passive_checks_enabled`, `duration` and
+  `performance_data`. They were always false, null or missing.
 - A Centreon request that started on `https` no longer follows a same-host
   redirect to `http`. Such a redirect sent the session token (and, on a 307 or
   308 redirect, the request body) in cleartext; the request now fails with
