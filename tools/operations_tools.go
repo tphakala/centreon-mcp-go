@@ -36,7 +36,7 @@ func RegisterOperationsTools(s *policy.Registrar, client *centreon.Client, logge
 
 	addTool(s, policy.Write, &mcp.Tool{
 		Name:        "centreon_resource_check",
-		Description: "Force the monitoring engine to run an active check of a host or service right now instead of waiting for its next scheduled check, identifying the resource by type (host, service, or metaservice) and id, plus the parent host id for a service. Use this to refresh state on demand after a suspected recovery; use centreon_resource_submit instead to push an externally computed result rather than triggering the engine's own check. The check runs asynchronously and updates the resource's live status and output once it completes. Destructive: the new check result replaces the resource's current status and output. Writes to Centreon.",
+		Description: "Force the monitoring engine to run an active check of a host or service right now instead of waiting for its next scheduled check, identifying the resource by type (host, service, or metaservice) and id, plus the parent host id for a service. Use this to refresh state on demand after a suspected recovery; use centreon_resource_submit instead to push an externally computed result rather than triggering the engine's own check. The check runs asynchronously and updates the resource's live status and output once it completes. Centreon reports success even when it skips a resource that does not exist or that the user may not check, so confirm with the last check time in centreon_monitoring_resource_list. Destructive: the new check result replaces the resource's current status and output. Writes to Centreon.",
 		Annotations: forceCheckTool("Force resource check"),
 	}, bulkCheckHandler(client, logger))
 
@@ -48,13 +48,17 @@ func RegisterOperationsTools(s *policy.Registrar, client *centreon.Client, logge
 
 	addTool(s, policy.Write, &mcp.Tool{
 		Name:        "centreon_resource_comment",
-		Description: "Attach a free-text comment to a monitored host or service to record context for operators, identifying the resource by type (host, service, or metaservice) and id, plus the parent host id for a service. Use this to annotate a resource without changing its state; use centreon_resource_acknowledge instead when you also want to suppress notifications for an active problem. The comment appears in the resource timeline and does not affect checks or alerting. Writes to Centreon.",
+		Description: "Attach a free-text comment to a monitored host or service to record context for operators, identifying the resource by type (host, service, or metaservice) and id, plus the parent host id for a service. Use this to annotate a resource without changing its state; use centreon_resource_acknowledge instead when you also want to suppress notifications for an active problem. The comment appears in the resource timeline and does not affect checks or alerting. Centreon reports success even when it cannot find the resource and adds nothing, so confirm a comment on a host or service with centreon_monitoring_host_timeline or centreon_monitoring_service_timeline. Writes to Centreon.",
 		Annotations: createTool("Comment on resource"),
 	}, bulkCommentHandler(client, logger))
 }
 
-// resourceTypeHost is the type of a host, the only one with services of its own.
-const resourceTypeHost = "host"
+// A host is the only resource type with services of its own, and a service the
+// only one that needs its host to be found.
+const (
+	resourceTypeHost    = "host"
+	resourceTypeService = "service"
+)
 
 // resourceTypes is the set of resource types the Centreon write endpoints
 // behind the resource operation tools act on. Evidence: centreon/centreon
@@ -64,24 +68,31 @@ const resourceTypeHost = "host"
 // branch. The JSON validators for those endpoints only require a string, and
 // several endpoints answer 204 for an unknown type, so the tools check it here.
 // Centreon compares with ===, so the match is case-sensitive.
-var resourceTypes = []string{resourceTypeHost, "service", "metaservice"}
+var resourceTypes = []string{resourceTypeHost, resourceTypeService, "metaservice"}
 
-// validateResourceType refuses a type outside resourceTypes before any Centreon
-// request is made.
-func validateResourceType(t string) error {
-	if slices.Contains(resourceTypes, t) {
-		return nil
+// validateResource refuses a resource that Centreon cannot find, before any request
+// is made: a type outside resourceTypes, and a service without its host. Centreon
+// finds a service by both IDs. Without the host it would answer a comment with
+// success and add nothing (CommentService.php:307), and fail for the others without
+// naming what is missing (ResourceService.php:42; both in Centreon Web 25.10.20 and
+// 26.10.2).
+func validateResource(t string, parentID int) error {
+	if !slices.Contains(resourceTypes, t) {
+		return fmt.Errorf("invalid type %q: must be one of %s", t, strings.Join(resourceTypes, ", "))
 	}
-	return fmt.Errorf("invalid type %q: must be one of %s", t, strings.Join(resourceTypes, ", "))
+	if t == resourceTypeService && parentID == 0 {
+		return fmt.Errorf("parentID is required for type %s: the ID of the host it runs on", resourceTypeService)
+	}
+	return nil
 }
 
-// validateResourceScope is validateResourceType for a tool that takes
+// validateResourceScope is validateResource for a tool that takes
 // withServices, which it refuses for anything but a host. Centreon ignores the
 // flag for the other types (AcknowledgementService.php:358 and :424,
 // EngineService.php:215 in Centreon Web 25.10.20 and 26.10.2), so the call would
 // report success for less than was asked.
-func validateResourceScope(t string, withServices bool) error {
-	if err := validateResourceType(t); err != nil {
+func validateResourceScope(t string, parentID int, withServices bool) error {
+	if err := validateResource(t, parentID); err != nil {
 		return err
 	}
 	if withServices && t != resourceTypeHost {
@@ -145,7 +156,7 @@ type BulkAcknowledgementCancelInput struct {
 
 func bulkAcknowledgeHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in BulkAcknowledgeInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in BulkAcknowledgeInput) (*mcp.CallToolResult, any, error) {
-		if err := validateResourceScope(in.Type, in.WithServices); err != nil {
+		if err := validateResourceScope(in.Type, in.ParentID, in.WithServices); err != nil {
 			res, anyVal := errorResult("%v", err)
 			return res, anyVal, nil
 		}
@@ -175,7 +186,7 @@ func bulkAcknowledgeHandler(client *centreon.Client, logger *slog.Logger) func(c
 
 func bulkAcknowledgementCancelHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in BulkAcknowledgementCancelInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in BulkAcknowledgementCancelInput) (*mcp.CallToolResult, any, error) {
-		if err := validateResourceScope(in.Type, in.WithServices); err != nil {
+		if err := validateResourceScope(in.Type, in.ParentID, in.WithServices); err != nil {
 			res, anyVal := errorResult("%v", err)
 			return res, anyVal, nil
 		}
@@ -211,7 +222,7 @@ type BulkDowntimeInput struct {
 
 func bulkDowntimeHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in BulkDowntimeInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in BulkDowntimeInput) (*mcp.CallToolResult, any, error) {
-		if err := validateResourceScope(in.Type, in.WithServices); err != nil {
+		if err := validateResourceScope(in.Type, in.ParentID, in.WithServices); err != nil {
 			res, anyVal := errorResult("%v", err)
 			return res, anyVal, nil
 		}
@@ -260,7 +271,7 @@ type BulkCheckInput struct {
 
 func bulkCheckHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in BulkCheckInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in BulkCheckInput) (*mcp.CallToolResult, any, error) {
-		if err := validateResourceType(in.Type); err != nil {
+		if err := validateResource(in.Type, in.ParentID); err != nil {
 			res, anyVal := errorResult("%v", err)
 			return res, anyVal, nil
 		}
@@ -274,7 +285,7 @@ func bulkCheckHandler(client *centreon.Client, logger *slog.Logger) func(ctx con
 			res, anyVal := errorResult("failed to force check: %s", reason)
 			return res, anyVal, nil
 		}
-		res, anyVal := successResult(logger, "centreon_resource_check", "Forced check for %s %d", in.Type, in.ID)
+		res, anyVal := successResult(logger, "centreon_resource_check", "Centreon accepted the request to check %s %d", in.Type, in.ID)
 		return res, anyVal, nil
 	}
 }
@@ -291,7 +302,7 @@ type BulkSubmitInput struct {
 
 func bulkSubmitHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in BulkSubmitInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in BulkSubmitInput) (*mcp.CallToolResult, any, error) {
-		if err := validateResourceType(in.Type); err != nil {
+		if err := validateResource(in.Type, in.ParentID); err != nil {
 			res, anyVal := errorResult("%v", err)
 			return res, anyVal, nil
 		}
@@ -329,7 +340,7 @@ type BulkCommentInput struct {
 
 func bulkCommentHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in BulkCommentInput) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in BulkCommentInput) (*mcp.CallToolResult, any, error) {
-		if err := validateResourceType(in.Type); err != nil {
+		if err := validateResource(in.Type, in.ParentID); err != nil {
 			res, anyVal := errorResult("%v", err)
 			return res, anyVal, nil
 		}
@@ -344,7 +355,7 @@ func bulkCommentHandler(client *centreon.Client, logger *slog.Logger) func(ctx c
 			res, anyVal := errorResult("failed to add comment: %s", reason)
 			return res, anyVal, nil
 		}
-		res, anyVal := successResult(logger, "centreon_resource_comment", "Added comment to %s %d", in.Type, in.ID)
+		res, anyVal := successResult(logger, "centreon_resource_comment", "Centreon accepted the comment on %s %d", in.Type, in.ID)
 		return res, anyVal, nil
 	}
 }

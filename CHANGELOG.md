@@ -153,6 +153,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `states` input of `centreon_monitoring_resource_list` no longer offers
   `all`, which Centreon answers with HTTP 500. Leave `states` out for resources
   in any state (#147).
+- The `centreon_resource_*` tools refuse a service without `parentID` and name
+  what is missing. Centreon cannot find a service without its host: it answered a
+  comment with success and added nothing, and failed for the other tools.
+- `centreon_resource_check` and `centreon_resource_comment` no longer say that the
+  check was forced or the comment added. Centreon answers success for a resource
+  it skipped, so the result says that Centreon accepted the request, and the
+  descriptions say how to confirm it.
+- `centreon_downtime_host_create`, `centreon_downtime_host_cancel`,
+  `centreon_acknowledgement_host_create` and
+  `centreon_acknowledgement_host_cancel` say that a cancel by host leaves the
+  downtimes and acknowledgements of the host's services in place, also those made
+  through `withServices`, and how to remove them.
 - `centreon_monitoring_resource_host_get` and
   `centreon_monitoring_resource_service_get` fill `is_in_flapping`,
   `has_active_checks_enabled`, `has_passive_checks_enabled`, `duration` and

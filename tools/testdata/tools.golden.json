@@ -28,7 +28,7 @@
   {
     "name": "centreon_acknowledgement_host_cancel",
     "title": "",
-    "description": "Remove the current acknowledgement from a host, identified by hostID, which re-enables normal problem notifications while the host is still down or unreachable. Use this to reverse centreon_acknowledgement_host_create; to clear a service acknowledgement instead use centreon_acknowledgement_service_cancel. Requires only hostID and takes no comment. Destructive: the removed acknowledgement cannot be restored, only created again. Writes to Centreon.",
+    "description": "Remove the current acknowledgement from a host, identified by hostID, which re-enables normal problem notifications while the host is still down or unreachable. The acknowledgements of its services stay in place, also those made together with the host through withServices; to remove those of every service as well use centreon_resource_acknowledgement_cancel with withServices. Use this to reverse centreon_acknowledgement_host_create for the host alone; to clear a service acknowledgement instead use centreon_acknowledgement_service_cancel. Requires only hostID and takes no comment. Destructive: the removed acknowledgement cannot be restored, only created again. Writes to Centreon.",
     "annotations": {
       "title": "Cancel host acknowledgement",
       "readOnlyHint": false,
@@ -54,7 +54,7 @@
   {
     "name": "centreon_acknowledgement_host_create",
     "title": "",
-    "description": "Acknowledge a down or unreachable host, identified by hostID, so Centreon marks the problem as handled and stops resending notifications for it. Use this for a host-level problem; to acknowledge a single failing service use centreon_acknowledgement_service_create, and to clear an existing host acknowledgement use centreon_acknowledgement_host_cancel. Requires hostID and a comment; optional flags set sticky (stays until recovery), notify contacts, persistent comment, and withServices to also acknowledge every service on the host. Writes to Centreon.",
+    "description": "Acknowledge a down or unreachable host, identified by hostID, so Centreon marks the problem as handled and stops resending notifications for it. Use this for a host-level problem; to acknowledge a single failing service use centreon_acknowledgement_service_create, and to clear an existing host acknowledgement use centreon_acknowledgement_host_cancel, which leaves those of the services in place. Requires hostID and a comment; optional flags set sticky (stays until recovery), notify contacts, persistent comment, and withServices to also acknowledge every service on the host. Writes to Centreon.",
     "annotations": {
       "title": "Acknowledge host problem",
       "readOnlyHint": false,
@@ -358,7 +358,7 @@
   {
     "name": "centreon_command_duplicate",
     "title": "",
-    "description": "Copy one or more existing commands by id, and return the id of each copy plus the reason for each source that was not copied. Use this to start a variant from a working command, then rename and edit the copy with centreon_command_update; to define a command from scratch use centreon_command_create. Needs Centreon 26.10 or later. Requires ids. Centreon names each copy after its source plus a unique suffix, so call centreon_command_get for the name, and it does not say which source a copy came from, so copy one command at a time when that matters. An id given twice is copied once. When only some sources could be copied the call succeeds and lists the rest under failures; when none could, it is an error. Each call makes new copies, which stay configuration-only until pushed live with centreon_poller_apply. Writes to Centreon.",
+    "description": "Copy one or more existing commands by id, and return the id of each copy plus the reason for each source that was not copied. Use this to start a variant from a working command, then rename and edit the copy with centreon_command_update; to define a command from scratch use centreon_command_create. Needs Centreon 26.10 or later. Requires ids. Centreon names each copy after its source plus a unique suffix, so call centreon_command_get for the name, and it does not say which source a copy came from, so copy one command at a time when that matters. A copy lacks the descriptions stored for its source's arguments and macros, the argument example, and the graph template. An id given twice is copied once. When only some sources could be copied the call succeeds and lists the rest under failures; when none could, it is an error. Each call makes new copies, which stay configuration-only until pushed live with centreon_poller_apply. Writes to Centreon.",
     "annotations": {
       "title": "Duplicate commands",
       "readOnlyHint": false,
@@ -677,7 +677,7 @@
   {
     "name": "centreon_downtime_host_cancel",
     "title": "",
-    "description": "Cancel every scheduled maintenance window currently attached to one host, identified by its host ID, restoring that host's notifications. Use this to clear a host in bulk; remove a single window by ID with centreon_downtime_cancel, or clear one service with centreon_downtime_service_cancel. Removes all of the host's downtimes in one call. Destructive: the cancelled downtimes cannot be restored, only scheduled again. Writes to Centreon.",
+    "description": "Cancel every scheduled maintenance window currently attached to one host, identified by its host ID, restoring that host's notifications. The windows of its services stay in place, also those scheduled together with the host through withServices: find those in centreon_downtime_list by the comment, the host_id, and the times, and cancel them by ID with centreon_downtime_cancel. Use this to clear a host in bulk; remove a single window by ID with centreon_downtime_cancel. Destructive: the cancelled downtimes cannot be restored, only scheduled again. Writes to Centreon.",
     "annotations": {
       "title": "Cancel host downtimes",
       "readOnlyHint": false,
@@ -703,7 +703,7 @@
   {
     "name": "centreon_downtime_host_create",
     "title": "",
-    "description": "Schedule a maintenance window on one host so its notifications are suppressed between a start and end time, optionally covering every service on the host. Use this for host-level downtime; schedule a single service instead with centreon_downtime_service_create, and remove a window with centreon_downtime_host_cancel or centreon_downtime_cancel. Requires hostID, a comment, and RFC3339 startTime and endTime with endTime after startTime; set isFixed for a fixed window or supply duration in seconds for a flexible one, and set withServices to include all of the host's services. Writes to Centreon.",
+    "description": "Schedule a maintenance window on one host so its notifications are suppressed between a start and end time, optionally covering every service on the host. Use this for host-level downtime; schedule a single service instead with centreon_downtime_service_create, and remove a window with centreon_downtime_host_cancel or centreon_downtime_cancel. Requires hostID, a comment, and RFC3339 startTime and endTime with endTime after startTime; set isFixed for a fixed window or supply duration in seconds for a flexible one, and set withServices to include all of the host's services. Each service then gets a window of its own, which centreon_downtime_host_cancel leaves in place: find those in centreon_downtime_list by the comment, the host_id, and the times, and cancel them by ID with centreon_downtime_cancel. Writes to Centreon.",
     "annotations": {
       "title": "Schedule host downtime",
       "readOnlyHint": false,
@@ -2960,7 +2960,7 @@
   {
     "name": "centreon_resource_check",
     "title": "",
-    "description": "Force the monitoring engine to run an active check of a host or service right now instead of waiting for its next scheduled check, identifying the resource by type (host, service, or metaservice) and id, plus the parent host id for a service. Use this to refresh state on demand after a suspected recovery; use centreon_resource_submit instead to push an externally computed result rather than triggering the engine's own check. The check runs asynchronously and updates the resource's live status and output once it completes. Destructive: the new check result replaces the resource's current status and output. Writes to Centreon.",
+    "description": "Force the monitoring engine to run an active check of a host or service right now instead of waiting for its next scheduled check, identifying the resource by type (host, service, or metaservice) and id, plus the parent host id for a service. Use this to refresh state on demand after a suspected recovery; use centreon_resource_submit instead to push an externally computed result rather than triggering the engine's own check. The check runs asynchronously and updates the resource's live status and output once it completes. Centreon reports success even when it skips a resource that does not exist or that the user may not check, so confirm with the last check time in centreon_monitoring_resource_list. Destructive: the new check result replaces the resource's current status and output. Writes to Centreon.",
     "annotations": {
       "title": "Force resource check",
       "readOnlyHint": false,
@@ -2995,7 +2995,7 @@
   {
     "name": "centreon_resource_comment",
     "title": "",
-    "description": "Attach a free-text comment to a monitored host or service to record context for operators, identifying the resource by type (host, service, or metaservice) and id, plus the parent host id for a service. Use this to annotate a resource without changing its state; use centreon_resource_acknowledge instead when you also want to suppress notifications for an active problem. The comment appears in the resource timeline and does not affect checks or alerting. Writes to Centreon.",
+    "description": "Attach a free-text comment to a monitored host or service to record context for operators, identifying the resource by type (host, service, or metaservice) and id, plus the parent host id for a service. Use this to annotate a resource without changing its state; use centreon_resource_acknowledge instead when you also want to suppress notifications for an active problem. The comment appears in the resource timeline and does not affect checks or alerting. Centreon reports success even when it cannot find the resource and adds nothing, so confirm a comment on a host or service with centreon_monitoring_host_timeline or centreon_monitoring_service_timeline. Writes to Centreon.",
     "annotations": {
       "title": "Comment on resource",
       "readOnlyHint": false,
