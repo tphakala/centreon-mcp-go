@@ -156,17 +156,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `centreon_resource_*` tools refuse a service without `parentID` and name
   what is missing. Centreon cannot find a service without its host, and for a
   comment it answered success and added nothing.
-- `centreon_resource_check` and `centreon_resource_comment` no longer say that the
-  check was forced or the comment added. Centreon answers success for a resource
-  it skipped, so the result says that Centreon accepted the request, and the
-  descriptions say how to confirm it.
-- `centreon_downtime_host_cancel` and `centreon_downtime_service_cancel` no longer
-  report a cancelled downtime when there was none.
+- The tools that write downtimes, acknowledgements, checks and comments no longer
+  say that the change is done. Centreon queues it for the monitoring engine and
+  answers at once, and for a check or a comment it answers success even for a
+  resource it skipped, so the results say that Centreon accepted the request.
+  `centreon_downtime_host_cancel` and `centreon_downtime_service_cancel` also
+  reported a cancelled downtime when there was none.
 - The host tools for downtimes and acknowledgements say that they cover the host
-  itself: `centreon_downtime_host_list` leaves out the downtimes of its services,
-  and a cancel by host leaves the downtimes and acknowledgements of its services
-  in place, also those made through `withServices`. The cancel tools say how to
-  remove those.
+  itself: the two lists leave out the entries of its services, and a cancel by
+  host leaves them in place, also those made through `withServices`. The cancel
+  tools say how to remove those.
 - `centreon_monitoring_resource_host_get` and
   `centreon_monitoring_resource_service_get` fill `is_in_flapping`,
   `has_active_checks_enabled`, `has_passive_checks_enabled`, `duration` and

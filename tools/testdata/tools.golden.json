@@ -101,7 +101,7 @@
   {
     "name": "centreon_acknowledgement_host_list",
     "title": "",
-    "description": "List the acknowledgements recorded for one host, identified by the required hostID. Use this to inspect a single host; for a service on that host use centreon_acknowledgement_service_list, and for every acknowledgement on the platform use centreon_acknowledgement_list. Supports page (default 1) and limit (default 30, max 100) but no search, which Centreon refuses for a single host; to search by comment use centreon_acknowledgement_list. Read-only.",
+    "description": "List the acknowledgements recorded for one host itself, identified by the required hostID; those of its services are not included. Use this to inspect a single host; for a service on that host use centreon_acknowledgement_service_list, and for every acknowledgement on the platform use centreon_acknowledgement_list. Supports page (default 1) and limit (default 30, max 100) but no search, which Centreon refuses for a single host; to search by comment use centreon_acknowledgement_list. Read-only.",
     "annotations": {
       "title": "List host acknowledgements",
       "readOnlyHint": true,
@@ -856,7 +856,7 @@
   {
     "name": "centreon_downtime_service_create",
     "title": "",
-    "description": "Schedule a maintenance window on one service, identified by its host ID and service ID, so only that service's notifications are suppressed between a start and end time. Use this for a single service; cover an entire host with centreon_downtime_host_create, and remove a window with centreon_downtime_cancel, or every window of the service with centreon_downtime_service_cancel. Requires hostID, serviceID, a comment, and RFC3339 startTime and endTime with endTime after startTime; set isFixed for a fixed window or supply duration in seconds for a flexible one. Writes to Centreon.",
+    "description": "Schedule a maintenance window on one service, identified by its host ID and service ID, so only that service's notifications are suppressed between a start and end time. Use this for a single service; cover a host, or with withServices also every service on it, with centreon_downtime_host_create, and remove a window with centreon_downtime_cancel, or every window of the service with centreon_downtime_service_cancel. Requires hostID, serviceID, a comment, and RFC3339 startTime and endTime with endTime after startTime; set isFixed for a fixed window or supply duration in seconds for a flexible one. Writes to Centreon.",
     "annotations": {
       "title": "Schedule service downtime",
       "readOnlyHint": false,

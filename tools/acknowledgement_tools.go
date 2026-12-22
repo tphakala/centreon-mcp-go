@@ -26,7 +26,7 @@ func RegisterAcknowledgementTools(s *policy.Registrar, client *centreon.Client, 
 
 	addTool(s, policy.Read, &mcp.Tool{
 		Name:        "centreon_acknowledgement_host_list",
-		Description: "List the acknowledgements recorded for one host, identified by the required hostID. Use this to inspect a single host; for a service on that host use centreon_acknowledgement_service_list, and for every acknowledgement on the platform use centreon_acknowledgement_list. Supports page (default 1) and limit (default 30, max 100) but no search, which Centreon refuses for a single host; to search by comment use centreon_acknowledgement_list. Read-only.",
+		Description: "List the acknowledgements recorded for one host itself, identified by the required hostID; those of its services are not included. Use this to inspect a single host; for a service on that host use centreon_acknowledgement_service_list, and for every acknowledgement on the platform use centreon_acknowledgement_list. Supports page (default 1) and limit (default 30, max 100) but no search, which Centreon refuses for a single host; to search by comment use centreon_acknowledgement_list. Read-only.",
 		Annotations: readOnlyTool("List host acknowledgements"),
 	}, acknowledgementHostListHandler(client, logger))
 
@@ -156,7 +156,7 @@ func acknowledgementHostCreateHandler(client *centreon.Client, logger *slog.Logg
 			res, anyVal := errorResult("failed to create acknowledgement for host %d: %s", in.HostID, reason)
 			return res, anyVal, nil
 		}
-		res, anyVal := successResult(logger, "centreon_acknowledgement_host_create", "Acknowledgement created for host %d", in.HostID)
+		res, anyVal := successResult(logger, "centreon_acknowledgement_host_create", "Centreon accepted the request to acknowledge host %d%s", in.HostID, servicesNote(resourceTypeHost, in.WithServices))
 		return res, anyVal, nil
 	}
 }
@@ -176,7 +176,7 @@ func acknowledgementServiceCreateHandler(client *centreon.Client, logger *slog.L
 			res, anyVal := errorResult("failed to create acknowledgement for service (host=%d, service=%d): %s", in.HostID, in.ServiceID, reason)
 			return res, anyVal, nil
 		}
-		res, anyVal := successResult(logger, "centreon_acknowledgement_service_create", "Acknowledgement created for service %d on host %d", in.ServiceID, in.HostID)
+		res, anyVal := successResult(logger, "centreon_acknowledgement_service_create", "Centreon accepted the request to acknowledge service %d on host %d", in.ServiceID, in.HostID)
 		return res, anyVal, nil
 	}
 }
@@ -190,7 +190,7 @@ func acknowledgementHostCancelHandler(client *centreon.Client, logger *slog.Logg
 			res, anyVal := errorResult("failed to cancel acknowledgement for host %d: %s", in.HostID, reason)
 			return res, anyVal, nil
 		}
-		res, anyVal := successResult(logger, "centreon_acknowledgement_host_cancel", "Acknowledgement cancelled for host %d", in.HostID)
+		res, anyVal := successResult(logger, "centreon_acknowledgement_host_cancel", "Centreon accepted the request to remove the acknowledgement of host %d itself; those of its services stay in place", in.HostID)
 		return res, anyVal, nil
 	}
 }
@@ -204,7 +204,7 @@ func acknowledgementServiceCancelHandler(client *centreon.Client, logger *slog.L
 			res, anyVal := errorResult("failed to cancel acknowledgement for service (host=%d, service=%d): %s", in.HostID, in.ServiceID, reason)
 			return res, anyVal, nil
 		}
-		res, anyVal := successResult(logger, "centreon_acknowledgement_service_cancel", "Acknowledgement cancelled for service %d on host %d", in.ServiceID, in.HostID)
+		res, anyVal := successResult(logger, "centreon_acknowledgement_service_cancel", "Centreon accepted the request to remove the acknowledgement of service %d on host %d", in.ServiceID, in.HostID)
 		return res, anyVal, nil
 	}
 }
