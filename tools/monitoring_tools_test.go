@@ -180,8 +180,12 @@ func TestBuildMonitoringResourceListOptions_WhitespaceInputsIgnored(t *testing.T
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if o := applyOpts(opts); o.Search != nil {
+	o := applyOpts(opts)
+	if o.Search != nil {
 		t.Errorf("expected no search filter for whitespace-only inputs, got %v", o.Search.Build())
+	}
+	if len(o.ArrayFilters) != 0 {
+		t.Errorf("expected no filter parameter for whitespace-only inputs, got %v", o.ArrayFilters)
 	}
 }
 
