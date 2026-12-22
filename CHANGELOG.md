@@ -44,8 +44,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `centreon_monitoring_resource_lookup` lists the host and service groups,
   categories and severities, and the service names, that monitored resources
   use, so a filter that takes an exact name can be filled in (#147).
-- `centreon_monitoring_resource_list` takes `hostSeverities` and
-  `serviceSeverities` (#147).
+- `centreon_monitoring_resource_list` takes `hostSeverities` or
+  `serviceSeverities`. It refuses both together, because Centreon would match
+  either one (#147).
 
 ### Changed
 

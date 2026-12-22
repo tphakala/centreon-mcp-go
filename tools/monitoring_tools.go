@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -15,7 +16,7 @@ import (
 
 // resourceFilterHelp describes the filters of ResourceFilterInput in the
 // descriptions of the resource list and count tools.
-const resourceFilterHelp = "search (resource name, like match), hostName (a host and its services, like match), monitoringServer (exact poller name); resourceTypes (host, service, metaservice), statuses (OK, WARNING, CRITICAL, DOWN, ...), statusTypes (hard, soft), states (unhandled_problems, acknowledged, in_downtime, ...; leave it out for any state); hostGroups, serviceGroups, hostCategories, serviceCategories, hostSeverities, serviceSeverities (exact name, any of; look the names up with centreon_monitoring_resource_lookup)"
+const resourceFilterHelp = "search (resource name, like match), hostName (a host and its services, like match), monitoringServer (exact poller name); resourceTypes (host, service, metaservice), statuses (OK, WARNING, CRITICAL, DOWN, ...), statusTypes (hard, soft), states (unhandled_problems, acknowledged, in_downtime, ...; leave it out for any state); hostGroups, serviceGroups, hostCategories, serviceCategories, and either hostSeverities or serviceSeverities, not both (exact name, any of; look the names up with centreon_monitoring_resource_lookup)"
 
 // RegisterMonitoringTools registers all monitoring tools.
 func RegisterMonitoringTools(s *policy.Registrar, client *centreon.Client, logger *slog.Logger) {
@@ -277,6 +278,7 @@ var resourceSortFields = map[string]string{
 // array filters map to the structured query parameters of the resources endpoint,
 // which combines multiple values within one filter as OR and different filters as
 // AND (per its documented behavior; not verified against a live instance here).
+// The two severity filters are the exception, see buildResourceFilterOptions.
 type ResourceFilterInput struct {
 	Search           string `json:"search,omitempty"           jsonschema:"Filter by resource name (like match on host and service names)"`
 	HostName         string `json:"hostName,omitempty"         jsonschema:"Filter by host name (like match); matches the host and every service on it"`
@@ -290,8 +292,8 @@ type ResourceFilterInput struct {
 	ServiceGroups     []string `json:"serviceGroups,omitempty"     jsonschema:"Filter by service group name (exact match, any of)"`
 	HostCategories    []string `json:"hostCategories,omitempty"    jsonschema:"Filter by host category name (exact match, any of)"`
 	ServiceCategories []string `json:"serviceCategories,omitempty" jsonschema:"Filter by service category name (exact match, any of)"`
-	HostSeverities    []string `json:"hostSeverities,omitempty"    jsonschema:"Filter by host severity name (exact match, any of); matches the host and every service on it"`
-	ServiceSeverities []string `json:"serviceSeverities,omitempty" jsonschema:"Filter by service severity name (exact match, any of)"`
+	HostSeverities    []string `json:"hostSeverities,omitempty"    jsonschema:"Filter by host severity name (exact match, any of); matches the host and every service on it. Cannot be combined with serviceSeverities"`
+	ServiceSeverities []string `json:"serviceSeverities,omitempty" jsonschema:"Filter by service severity name (exact match, any of). Cannot be combined with hostSeverities"`
 }
 
 // MonitoringResourceListInput is the input for centreon_monitoring_resource_list.
@@ -335,6 +337,13 @@ func buildMonitoringResourceListOptions(in *MonitoringResourceListInput) ([]cent
 // filter is refused here, so the caller learns which values are allowed instead of
 // getting Centreon's HTTP 500.
 func buildResourceFilterOptions(in *ResourceFilterInput) ([]centreon.ListOption, error) {
+	// Centreon puts both severity filters into one condition: any of the names, on
+	// either type, on the resource or its host (DbReadResourceRepository.php:1568-1690
+	// in Centreon Web 25.10.20 and 26.10.2). Together they would match more than
+	// either one alone instead of less.
+	if nonEmptyTrimmed(in.HostSeverities) != nil && nonEmptyTrimmed(in.ServiceSeverities) != nil {
+		return nil, errors.New("hostSeverities and serviceSeverities cannot be combined: Centreon would return the resources that match either one")
+	}
 	var opts []centreon.ListOption
 	if f := buildResourceSearchFilter(in); f != nil {
 		opts = append(opts, centreon.WithSearch(f))

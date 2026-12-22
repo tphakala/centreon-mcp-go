@@ -158,6 +158,7 @@ func TestBuildMonitoringResourceListOptions_InvalidInput(t *testing.T) {
 		{"sortOrder without sortBy", MonitoringResourceListInput{SortOrder: "ASC"}},
 		{"bad sortOrder", MonitoringResourceListInput{SortBy: "name", SortOrder: "sideways"}},
 		{"unknown state", MonitoringResourceListInput{States: []string{"all"}}},
+		{"both severity filters", MonitoringResourceListInput{HostSeverities: []string{"P1"}, ServiceSeverities: []string{"P2"}}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -326,7 +327,6 @@ func TestBuildMonitoringResourceListOptions_ArrayFilters(t *testing.T) {
 		HostCategories:    []string{"prod"},
 		ServiceCategories: []string{"web"},
 		HostSeverities:    []string{"P1"},
-		ServiceSeverities: []string{"P2"},
 	}
 	opts, err := buildMonitoringResourceListOptions(in)
 	if err != nil {
@@ -343,9 +343,17 @@ func TestBuildMonitoringResourceListOptions_ArrayFilters(t *testing.T) {
 		"host_category_names":    {"prod"},
 		"service_category_names": {"web"},
 		"host_severity_names":    {"P1"},
-		"service_severity_names": {"P2"},
 	}
 	if !reflect.DeepEqual(got, want) {
+		t.Errorf("ArrayFilters = %#v, want %#v", got, want)
+	}
+
+	// The two severity filters cannot be combined, so the second is on its own.
+	opts, err = buildMonitoringResourceListOptions(&MonitoringResourceListInput{ServiceSeverities: []string{"P2"}})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got, want := applyOpts(opts).ArrayFilters, map[string][]string{"service_severity_names": {"P2"}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("ArrayFilters = %#v, want %#v", got, want)
 	}
 }
