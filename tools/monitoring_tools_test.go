@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"strings"
 	"sync/atomic"
@@ -156,6 +157,7 @@ func TestBuildMonitoringResourceListOptions_InvalidInput(t *testing.T) {
 		{"unknown sortBy", MonitoringResourceListInput{SortBy: "bogus"}},
 		{"sortOrder without sortBy", MonitoringResourceListInput{SortOrder: "ASC"}},
 		{"bad sortOrder", MonitoringResourceListInput{SortBy: "name", SortOrder: "sideways"}},
+		{"unknown state", MonitoringResourceListInput{States: []string{"all"}}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -323,6 +325,8 @@ func TestBuildMonitoringResourceListOptions_ArrayFilters(t *testing.T) {
 		ServiceGroups:     []string{"HTTP"},
 		HostCategories:    []string{"prod"},
 		ServiceCategories: []string{"web"},
+		HostSeverities:    []string{"P1"},
+		ServiceSeverities: []string{"P2"},
 	}
 	opts, err := buildMonitoringResourceListOptions(in)
 	if err != nil {
@@ -338,6 +342,8 @@ func TestBuildMonitoringResourceListOptions_ArrayFilters(t *testing.T) {
 		"servicegroup_names":     {"HTTP"},
 		"host_category_names":    {"prod"},
 		"service_category_names": {"web"},
+		"host_severity_names":    {"P1"},
+		"service_severity_names": {"P2"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("ArrayFilters = %#v, want %#v", got, want)
@@ -359,6 +365,156 @@ func TestBuildMonitoringResourceListOptions_ArrayFiltersDropBlanks(t *testing.T)
 	}
 	if got := af["hostgroup_names"]; !reflect.DeepEqual(got, []string{"Linux"}) {
 		t.Errorf("hostgroup_names = %v, want [Linux] (trimmed, blank dropped)", got)
+	}
+}
+
+// TestMonitoringResourceCount_RefusesUnknownFilterValues pins the check of the
+// enumerated filters, which Centreon answers with HTTP 500 for a bad value: the
+// error names the filter, the value and what is allowed.
+func TestMonitoringResourceCount_RefusesUnknownFilterValues(t *testing.T) {
+	for _, tc := range []struct {
+		in   ResourceFilterInput
+		want []string
+	}{
+		{ResourceFilterInput{ResourceTypes: []string{"host", "hosts"}}, []string{"resourceTypes", `"hosts"`, "metaservice"}},
+		{ResourceFilterInput{Statuses: []string{"critical"}}, []string{"statuses", `"critical"`, "CRITICAL"}},
+		{ResourceFilterInput{StatusTypes: []string{"HARD"}}, []string{"statusTypes", `"HARD"`, "soft"}},
+		{ResourceFilterInput{States: []string{"all"}}, []string{"states", `"all"`, "in_flapping", "omit states"}},
+	} {
+		t.Run(tc.want[0], func(t *testing.T) {
+			res, _, err := monitoringResourceCountHandler(&centreon.Client{}, testLogger(t))(t.Context(), &mcp.CallToolRequest{}, tc.in)
+			if err != nil || !res.IsError {
+				t.Fatalf("err = %v, IsError = %v, want an error result", err, res.IsError)
+			}
+			for _, part := range tc.want {
+				if text := textOf(t, res); !strings.Contains(text, part) {
+					t.Errorf("error %q lacks %q", text, part)
+				}
+			}
+		})
+	}
+}
+
+// TestMonitoringResourceCount_SendsFiltersAndReturnsCount calls the count tool
+// through a session, so it pins that the embedded filter inputs decode, reach the
+// count endpoint, and come back as a fenced count.
+func TestMonitoringResourceCount_SendsFiltersAndReturnsCount(t *testing.T) {
+	var gotPath string
+	var gotQuery url.Values
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath, gotQuery = r.URL.Path, r.URL.Query()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"count":1505,"meta":{"total":1600}}`))
+	}))
+	defer fake.Close()
+
+	client, err := centreon.NewClient(fake.URL, centreon.WithAPIToken("t"))
+	if err != nil {
+		t.Fatalf("new client: %v", err)
+	}
+	ctx := t.Context()
+	res, err := registerAllSession(t, ctx, client, true).CallTool(ctx, &mcp.CallToolParams{
+		Name:      "centreon_monitoring_resource_count",
+		Arguments: map[string]any{"hostName": "web", "states": []string{"acknowledged"}},
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("call failed: err=%v res=%s", err, resultText(res))
+	}
+	if got := fencedField(t, res, "count"); got != "1505" {
+		t.Errorf("count = %s, want 1505", got)
+	}
+	if !strings.HasSuffix(gotPath, "/monitoring/resources/count") {
+		t.Errorf("path = %q, want suffix /monitoring/resources/count", gotPath)
+	}
+	if got := gotQuery.Get("search"); got != `{"h.name":{"$lk":"%web%"}}` {
+		t.Errorf("search param = %q", got)
+	}
+	if got := gotQuery.Get("states"); got != `["acknowledged"]` {
+		t.Errorf("states param = %q", got)
+	}
+}
+
+// TestMonitoringResourceCount_RouteNotFoundHint pins that a Centreon without the
+// count route (24.04 has none) is reported as such, not as a bare HTTP 404.
+func TestMonitoringResourceCount_RouteNotFoundHint(t *testing.T) {
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"code":0,"message":"No route found for \"GET /centreon/api/latest/monitoring/resources/count\""}`))
+	}))
+	defer fake.Close()
+
+	client, err := centreon.NewClient(fake.URL, centreon.WithAPIToken("t"))
+	if err != nil {
+		t.Fatalf("new client: %v", err)
+	}
+	res, _, err := monitoringResourceCountHandler(client, testLogger(t))(t.Context(), &mcp.CallToolRequest{}, ResourceFilterInput{})
+	if err != nil {
+		t.Fatalf("handler returned error: %v", err)
+	}
+	if text := textOf(t, res); !res.IsError || !strings.Contains(text, "API route not present") {
+		t.Errorf("IsError = %v, text = %q, want the missing-route hint", res.IsError, text)
+	}
+}
+
+// TestMonitoringResourceLookup_FilterSelectsList pins which Centreon list each
+// filter value reads, so a swapped entry cannot return the wrong names, and that
+// every value but serviceNames is an input of the resource list.
+func TestMonitoringResourceLookup_FilterSelectsList(t *testing.T) {
+	var gotPath string
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"result":[],"meta":{}}`))
+	}))
+	defer fake.Close()
+
+	client, err := centreon.NewClient(fake.URL, centreon.WithAPIToken("t"))
+	if err != nil {
+		t.Fatalf("new client: %v", err)
+	}
+	ctx := t.Context()
+	cs := registerAllSession(t, ctx, client, true)
+	const listTool = "centreon_monitoring_resource_list"
+	listInputs := schemaProperties(t, listTool, schemaNode(t, listTool, rawSchema(t, listedTools(t, ctx, cs)[listTool])))
+
+	for filter, path := range map[string]string{
+		"hostGroups":        "/monitoring/hostgroups",
+		"serviceGroups":     "/monitoring/servicegroups",
+		"hostCategories":    "/monitoring/hosts/categories",
+		"serviceCategories": "/monitoring/services/categories",
+		"hostSeverities":    "/monitoring/severities/host",
+		"serviceSeverities": "/monitoring/severities/service",
+		"serviceNames":      "/monitoring/services/names",
+	} {
+		t.Run(filter, func(t *testing.T) {
+			res, err := cs.CallTool(ctx, &mcp.CallToolParams{
+				Name:      "centreon_monitoring_resource_lookup",
+				Arguments: map[string]any{"filter": filter},
+			})
+			if err != nil || res.IsError {
+				t.Fatalf("call failed: err=%v res=%s", err, resultText(res))
+			}
+			if !strings.HasSuffix(gotPath, path) {
+				t.Errorf("path = %q, want suffix %q", gotPath, path)
+			}
+			if _, ok := listInputs[filter]; !ok && filter != "serviceNames" {
+				t.Errorf("%s has no input %q to pass the names to", listTool, filter)
+			}
+		})
+	}
+}
+
+// TestMonitoringResourceLookup_RefusesUnknownFilter pins that a filter value the
+// tool does not know is refused, with the allowed values, instead of reading some
+// list.
+func TestMonitoringResourceLookup_RefusesUnknownFilter(t *testing.T) {
+	res, _, err := monitoringResourceLookupHandler(&centreon.Client{}, testLogger(t))(t.Context(), &mcp.CallToolRequest{}, ResourceLookupInput{Filter: "hostgroup"})
+	if err != nil {
+		t.Fatalf("handler returned error: %v", err)
+	}
+	if text := textOf(t, res); !res.IsError || !strings.Contains(text, "must be one of hostGroups, ") {
+		t.Errorf("IsError = %v, text = %q, want a refusal that lists the values", res.IsError, text)
 	}
 }
 

@@ -30,9 +30,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the tool says so instead of reporting an outage.
 - `centreon_user_filter_create` takes `search_data` on a criterion, and
   `centreon_user_filter_list` returns it for the criteria that have one.
+- `centreon_resource_acknowledgement_cancel` removes the acknowledgement of a
+  host, a service or a metaservice, and with `withServices` also those of the
+  services on a host. A metaservice acknowledgement could not be removed through
+  this server before (#142).
+- `centreon_resource_acknowledge` and `centreon_resource_downtime` take
+  `withServices`, which includes every service on the host and is refused for
+  any other type. `centreon_resource_acknowledge` also takes
+  `forceActiveChecks`; without it the Centreon setting applies (#148).
+- `centreon_monitoring_resource_count` returns the exact number of resources
+  that match the filters of `centreon_monitoring_resource_list`, whose total can
+  be approximate (#147).
+- `centreon_monitoring_resource_lookup` lists the host and service groups,
+  categories and severities, and the service names, that monitored resources
+  use, so a filter that takes an exact name can be filled in (#147).
+- `centreon_monitoring_resource_list` takes `hostSeverities` and
+  `serviceSeverities` (#147).
 
 ### Changed
 
+- Breaking: `centreon_resource_acknowledge` on a host acknowledges the host alone
+  unless `withServices` is true. It used to leave the choice to a Centreon
+  setting that a stock install has on, so the services of the host were
+  acknowledged too without the result saying so (#148).
+- `centreon_resource_acknowledge` and `centreon_resource_downtime` report that
+  Centreon accepted the request instead of claiming the effect, because Centreon
+  answers success even when it skips a resource the user may not act on.
+- `centreon_monitoring_resource_list` checks `resourceTypes`, `statuses`,
+  `statusTypes` and `states` before calling Centreon and names the allowed
+  values, instead of passing on an HTTP 500 (#147).
+- `centreon_acknowledgement_host_list` and `centreon_acknowledgement_service_list`
+  no longer take `search`. Centreon refuses a search on these two endpoints
+  whatever field it names, so a call that set it could not succeed; search by
+  comment with `centreon_acknowledgement_list`.
 - In HTTP env mode the MCP server and its tool registry are built once at
   startup and shared by every session, instead of once per session. Gateway
   mode still builds one per session from that session's headers (#94).
@@ -95,6 +125,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `search` on `centreon_acknowledgement_list`, `centreon_downtime_list`,
+  `centreon_downtime_host_list` and `centreon_downtime_service_list` matches the
+  comment, and on `centreon_downtime_list` the host name or the comment. It used
+  to ask Centreon for a `name` these records do not have, which failed with
+  HTTP 500.
+- The `states` input of `centreon_monitoring_resource_list` no longer offers
+  `all`, which Centreon answers with HTTP 500. Leave `states` out for resources
+  in any state (#147).
 - `centreon_monitoring_resource_host_get` and
   `centreon_monitoring_resource_service_get` fill `is_in_flapping`,
   `has_active_checks_enabled`, `has_passive_checks_enabled`, `duration` and

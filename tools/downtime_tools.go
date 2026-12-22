@@ -15,7 +15,7 @@ import (
 func RegisterDowntimeTools(s *policy.Registrar, client *centreon.Client, logger *slog.Logger) {
 	addTool(s, policy.Read, &mcp.Tool{
 		Name:        "centreon_downtime_list",
-		Description: "Retrieve scheduled maintenance windows across the entire platform, spanning every host and service, that suppress notifications during planned outages. Use this for a platform-wide view; narrow to one host with centreon_downtime_host_list or one service with centreon_downtime_service_list, and fetch a single window by ID with centreon_downtime_get. Paginated (page 1, limit 30, max 100 per page) with optional name search. Read-only.",
+		Description: "Retrieve scheduled maintenance windows across the entire platform, spanning every host and service, that suppress notifications during planned outages. Use this for a platform-wide view; narrow to one host with centreon_downtime_host_list or one service with centreon_downtime_service_list, and fetch a single window by ID with centreon_downtime_get. Paginated (page 1, limit 30, max 100 per page) with an optional search on the host name or the comment. A metaservice downtime is listed under an internal Centreon host, so find it by its comment. Read-only.",
 		Annotations: readOnlyTool("List downtimes"),
 	}, downtimeListHandler(client, logger))
 
@@ -27,19 +27,19 @@ func RegisterDowntimeTools(s *policy.Registrar, client *centreon.Client, logger 
 
 	addTool(s, policy.Delete, &mcp.Tool{
 		Name:        "centreon_downtime_cancel",
-		Description: "Cancel one scheduled maintenance window by its numeric downtime ID, ending the notification suppression it applied. Use this to remove a single window; cancel every window on a host with centreon_downtime_host_cancel or every window on a service with centreon_downtime_service_cancel, and schedule a new window with centreon_downtime_host_create or centreon_downtime_service_create. Removes the identified downtime. Destructive: the cancelled downtime cannot be restored, only scheduled again. Writes to Centreon.",
+		Description: "Cancel one scheduled maintenance window by its numeric downtime ID, ending the notification suppression it applied. Use this to remove a single window; cancel every window on a host with centreon_downtime_host_cancel or every window on a service with centreon_downtime_service_cancel, and schedule a new window with centreon_downtime_host_create or centreon_downtime_service_create. This is also how a metaservice downtime is cancelled: find its ID by searching centreon_downtime_list for its comment. Removes the identified downtime. Destructive: the cancelled downtime cannot be restored, only scheduled again. Writes to Centreon.",
 		Annotations: deleteTool("Cancel downtime"),
 	}, downtimeCancelHandler(client, logger))
 
 	addTool(s, policy.Read, &mcp.Tool{
 		Name:        "centreon_downtime_host_list",
-		Description: "List the scheduled maintenance windows attached to one host identified by its host ID. Use this to scope results to a single host; list every window platform-wide with centreon_downtime_list, or restrict to one service on the host with centreon_downtime_service_list. Paginated (page 1, limit 30, max 100 per page) with optional name search. Read-only.",
+		Description: "List the scheduled maintenance windows attached to one host identified by its host ID. Use this to scope results to a single host; list every window platform-wide with centreon_downtime_list, or restrict to one service on the host with centreon_downtime_service_list. Paginated (page 1, limit 30, max 100 per page) with an optional search on the comment. Read-only.",
 		Annotations: readOnlyTool("List host downtimes"),
 	}, downtimeHostListHandler(client, logger))
 
 	addTool(s, policy.Read, &mcp.Tool{
 		Name:        "centreon_downtime_service_list",
-		Description: "List the scheduled maintenance windows attached to one service, identified by its host ID and service ID together. Use this to scope results to a single service; widen to every window on the host with centreon_downtime_host_list or the whole platform with centreon_downtime_list. Paginated (page 1, limit 30, max 100 per page) with optional name search. Read-only.",
+		Description: "List the scheduled maintenance windows attached to one service, identified by its host ID and service ID together. Use this to scope results to a single service; widen to every window on the host with centreon_downtime_host_list or the whole platform with centreon_downtime_list. Paginated (page 1, limit 30, max 100 per page) with an optional search on the comment. Read-only.",
 		Annotations: readOnlyTool("List service downtimes"),
 	}, downtimeServiceListHandler(client, logger))
 
@@ -68,6 +68,30 @@ func RegisterDowntimeTools(s *policy.Registrar, client *centreon.Client, logger 
 	}, downtimeServiceCancelHandler(client, logger))
 }
 
+// DowntimeListInput is the input for the centreon_downtime_list tool.
+type DowntimeListInput struct {
+	Page   int    `json:"page,omitempty"   jsonschema:"Page number (default 1)"`
+	Limit  int    `json:"limit,omitempty"  jsonschema:"Results per page (default 30, max 100)"`
+	Search string `json:"search,omitempty" jsonschema:"Filter by host name or comment (like match on either)"`
+}
+
+// HostDowntimeListInput is the input for the centreon_downtime_host_list tool.
+type HostDowntimeListInput struct {
+	HostID int    `json:"hostID"           jsonschema:"Host ID"`
+	Page   int    `json:"page,omitempty"   jsonschema:"Page number (default 1)"`
+	Limit  int    `json:"limit,omitempty"  jsonschema:"Results per page (default 30, max 100)"`
+	Search string `json:"search,omitempty" jsonschema:"Filter by comment (like match)"`
+}
+
+// ServiceDowntimeListInput is the input for the centreon_downtime_service_list tool.
+type ServiceDowntimeListInput struct {
+	HostID    int    `json:"hostID"           jsonschema:"Host ID"`
+	ServiceID int    `json:"serviceID"        jsonschema:"Service ID"`
+	Page      int    `json:"page,omitempty"   jsonschema:"Page number (default 1)"`
+	Limit     int    `json:"limit,omitempty"  jsonschema:"Results per page (default 30, max 100)"`
+	Search    string `json:"search,omitempty" jsonschema:"Filter by comment (like match)"`
+}
+
 // CreateHostDowntimeInput is the input for the centreon_downtime_host_create tool.
 type CreateHostDowntimeInput struct {
 	HostID       int    `json:"hostID"                 jsonschema:"Host ID"`
@@ -90,9 +114,16 @@ type CreateServiceDowntimeInput struct {
 	Duration  int    `json:"duration,omitempty" jsonschema:"Duration in seconds (for flexible downtimes)"`
 }
 
-func downtimeListHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in ListInput) (*mcp.CallToolResult, any, error) {
-	return func(ctx context.Context, _ *mcp.CallToolRequest, in ListInput) (*mcp.CallToolResult, any, error) {
-		return commonListHandler(ctx, logger, "centreon_downtime_list", in, client.Downtimes.List)
+// hostNameOrCommentFilter matches the host name or the comment. Only the
+// platform-wide downtime list knows host.name (DowntimeRepositoryRDB.php:61 in
+// Centreon Web 25.10.20 and 26.10.2).
+func hostNameOrCommentFilter(pattern string) centreon.Filter {
+	return centreon.Or(centreon.Lk("host.name", pattern), commentFilter(pattern))
+}
+
+func downtimeListHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in DowntimeListInput) (*mcp.CallToolResult, any, error) {
+	return func(ctx context.Context, _ *mcp.CallToolRequest, in DowntimeListInput) (*mcp.CallToolResult, any, error) {
+		return filteredListHandler(ctx, logger, "centreon_downtime_list", ListInput(in), hostNameOrCommentFilter, client.Downtimes.List)
 	}
 }
 
@@ -125,11 +156,11 @@ func downtimeCancelHandler(client *centreon.Client, logger *slog.Logger) func(ct
 	}
 }
 
-func downtimeHostListHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in HostIDListInput) (*mcp.CallToolResult, any, error) {
-	return func(ctx context.Context, _ *mcp.CallToolRequest, in HostIDListInput) (*mcp.CallToolResult, any, error) {
+func downtimeHostListHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in HostDowntimeListInput) (*mcp.CallToolResult, any, error) {
+	return func(ctx context.Context, _ *mcp.CallToolRequest, in HostDowntimeListInput) (*mcp.CallToolResult, any, error) {
 		logger.Debug("centreon_downtime_host_list", "hostID", in.HostID, "page", in.Page, "limit", in.Limit, "search", in.Search)
 		listIn := ListInput{Page: in.Page, Limit: in.Limit, Search: in.Search}
-		opts := buildListOptions(listIn)
+		opts := buildListOptions(listIn, commentFilter)
 		resp, err := client.Downtimes.ListForHost(ctx, in.HostID, opts...)
 		if err != nil {
 			reason := redact.Reason(err)
@@ -142,11 +173,11 @@ func downtimeHostListHandler(client *centreon.Client, logger *slog.Logger) func(
 	}
 }
 
-func downtimeServiceListHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in HostServiceListInput) (*mcp.CallToolResult, any, error) {
-	return func(ctx context.Context, _ *mcp.CallToolRequest, in HostServiceListInput) (*mcp.CallToolResult, any, error) {
+func downtimeServiceListHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in ServiceDowntimeListInput) (*mcp.CallToolResult, any, error) {
+	return func(ctx context.Context, _ *mcp.CallToolRequest, in ServiceDowntimeListInput) (*mcp.CallToolResult, any, error) {
 		logger.Debug("centreon_downtime_service_list", "hostID", in.HostID, "serviceID", in.ServiceID, "page", in.Page, "limit", in.Limit, "search", in.Search)
 		listIn := ListInput{Page: in.Page, Limit: in.Limit, Search: in.Search}
-		opts := buildListOptions(listIn)
+		opts := buildListOptions(listIn, commentFilter)
 		resp, err := client.Downtimes.ListForService(ctx, in.HostID, in.ServiceID, opts...)
 		if err != nil {
 			reason := redact.Reason(err)

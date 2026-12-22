@@ -101,7 +101,7 @@
   {
     "name": "centreon_acknowledgement_host_list",
     "title": "",
-    "description": "List the acknowledgements recorded for one host, identified by the required hostID. Use this to inspect a single host; for a service on that host use centreon_acknowledgement_service_list, and for every acknowledgement on the platform use centreon_acknowledgement_list. Supports page (default 1), limit (default 30, max 100), and a name search filter. Read-only.",
+    "description": "List the acknowledgements recorded for one host, identified by the required hostID. Use this to inspect a single host; for a service on that host use centreon_acknowledgement_service_list, and for every acknowledgement on the platform use centreon_acknowledgement_list. Supports page (default 1) and limit (default 30, max 100) but no search, which Centreon refuses for a single host; to search by comment use centreon_acknowledgement_list. Read-only.",
     "annotations": {
       "title": "List host acknowledgements",
       "readOnlyHint": true,
@@ -123,10 +123,6 @@
         "page": {
           "description": "Page number (default 1)",
           "type": "integer"
-        },
-        "search": {
-          "description": "Filter by name (like match)",
-          "type": "string"
         }
       },
       "required": [
@@ -139,7 +135,7 @@
   {
     "name": "centreon_acknowledgement_list",
     "title": "",
-    "description": "Retrieve a paginated list of all acknowledgements across every host and service on the platform, where each acknowledgement marks a problem as seen so it stops sending notifications. Use this for a platform-wide view; scope to one host with centreon_acknowledgement_host_list, to one service with centreon_acknowledgement_service_list, or fetch a single record by ID with centreon_acknowledgement_get. Supports page (default 1), limit (default 30, max 100), and a search filter matched against the name. Read-only.",
+    "description": "Retrieve a paginated list of all acknowledgements across every host and service on the platform, where each acknowledgement marks a problem as seen so it stops sending notifications. Use this for a platform-wide view; scope to one host with centreon_acknowledgement_host_list, to one service with centreon_acknowledgement_service_list, or fetch a single record by ID with centreon_acknowledgement_get. Supports page (default 1), limit (default 30, max 100), and a search filter matched against the comment. Read-only.",
     "annotations": {
       "title": "List acknowledgements",
       "readOnlyHint": true,
@@ -159,7 +155,7 @@
           "type": "integer"
         },
         "search": {
-          "description": "Filter by name (like match)",
+          "description": "Filter by comment (like match)",
           "type": "string"
         }
       },
@@ -249,7 +245,7 @@
   {
     "name": "centreon_acknowledgement_service_list",
     "title": "",
-    "description": "List the acknowledgements recorded for one service, identified by both its hostID and serviceID. Use this to inspect a single service; for the parent host use centreon_acknowledgement_host_list, and for every acknowledgement on the platform use centreon_acknowledgement_list. Supports page (default 1), limit (default 30, max 100), and a name search filter. Read-only.",
+    "description": "List the acknowledgements recorded for one service, identified by both its hostID and serviceID. Use this to inspect a single service; for the parent host use centreon_acknowledgement_host_list, and for every acknowledgement on the platform use centreon_acknowledgement_list. Supports page (default 1) and limit (default 30, max 100) but no search, which Centreon refuses for a single service; to search by comment use centreon_acknowledgement_list. Read-only.",
     "annotations": {
       "title": "List service acknowledgements",
       "readOnlyHint": true,
@@ -271,10 +267,6 @@
         "page": {
           "description": "Page number (default 1)",
           "type": "integer"
-        },
-        "search": {
-          "description": "Filter by name (like match)",
-          "type": "string"
         },
         "serviceID": {
           "description": "Service ID",
@@ -442,7 +434,7 @@
   {
     "name": "centreon_downtime_cancel",
     "title": "",
-    "description": "Cancel one scheduled maintenance window by its numeric downtime ID, ending the notification suppression it applied. Use this to remove a single window; cancel every window on a host with centreon_downtime_host_cancel or every window on a service with centreon_downtime_service_cancel, and schedule a new window with centreon_downtime_host_create or centreon_downtime_service_create. Removes the identified downtime. Destructive: the cancelled downtime cannot be restored, only scheduled again. Writes to Centreon.",
+    "description": "Cancel one scheduled maintenance window by its numeric downtime ID, ending the notification suppression it applied. Use this to remove a single window; cancel every window on a host with centreon_downtime_host_cancel or every window on a service with centreon_downtime_service_cancel, and schedule a new window with centreon_downtime_host_create or centreon_downtime_service_create. This is also how a metaservice downtime is cancelled: find its ID by searching centreon_downtime_list for its comment. Removes the identified downtime. Destructive: the cancelled downtime cannot be restored, only scheduled again. Writes to Centreon.",
     "annotations": {
       "title": "Cancel downtime",
       "readOnlyHint": false,
@@ -573,7 +565,7 @@
   {
     "name": "centreon_downtime_host_list",
     "title": "",
-    "description": "List the scheduled maintenance windows attached to one host identified by its host ID. Use this to scope results to a single host; list every window platform-wide with centreon_downtime_list, or restrict to one service on the host with centreon_downtime_service_list. Paginated (page 1, limit 30, max 100 per page) with optional name search. Read-only.",
+    "description": "List the scheduled maintenance windows attached to one host identified by its host ID. Use this to scope results to a single host; list every window platform-wide with centreon_downtime_list, or restrict to one service on the host with centreon_downtime_service_list. Paginated (page 1, limit 30, max 100 per page) with an optional search on the comment. Read-only.",
     "annotations": {
       "title": "List host downtimes",
       "readOnlyHint": true,
@@ -597,7 +589,7 @@
           "type": "integer"
         },
         "search": {
-          "description": "Filter by name (like match)",
+          "description": "Filter by comment (like match)",
           "type": "string"
         }
       },
@@ -611,7 +603,7 @@
   {
     "name": "centreon_downtime_list",
     "title": "",
-    "description": "Retrieve scheduled maintenance windows across the entire platform, spanning every host and service, that suppress notifications during planned outages. Use this for a platform-wide view; narrow to one host with centreon_downtime_host_list or one service with centreon_downtime_service_list, and fetch a single window by ID with centreon_downtime_get. Paginated (page 1, limit 30, max 100 per page) with optional name search. Read-only.",
+    "description": "Retrieve scheduled maintenance windows across the entire platform, spanning every host and service, that suppress notifications during planned outages. Use this for a platform-wide view; narrow to one host with centreon_downtime_host_list or one service with centreon_downtime_service_list, and fetch a single window by ID with centreon_downtime_get. Paginated (page 1, limit 30, max 100 per page) with an optional search on the host name or the comment. A metaservice downtime is listed under an internal Centreon host, so find it by its comment. Read-only.",
     "annotations": {
       "title": "List downtimes",
       "readOnlyHint": true,
@@ -631,7 +623,7 @@
           "type": "integer"
         },
         "search": {
-          "description": "Filter by name (like match)",
+          "description": "Filter by host name or comment (like match on either)",
           "type": "string"
         }
       },
@@ -727,7 +719,7 @@
   {
     "name": "centreon_downtime_service_list",
     "title": "",
-    "description": "List the scheduled maintenance windows attached to one service, identified by its host ID and service ID together. Use this to scope results to a single service; widen to every window on the host with centreon_downtime_host_list or the whole platform with centreon_downtime_list. Paginated (page 1, limit 30, max 100 per page) with optional name search. Read-only.",
+    "description": "List the scheduled maintenance windows attached to one service, identified by its host ID and service ID together. Use this to scope results to a single service; widen to every window on the host with centreon_downtime_host_list or the whole platform with centreon_downtime_list. Paginated (page 1, limit 30, max 100 per page) with an optional search on the comment. Read-only.",
     "annotations": {
       "title": "List service downtimes",
       "readOnlyHint": true,
@@ -751,7 +743,7 @@
           "type": "integer"
         },
         "search": {
-          "description": "Filter by name (like match)",
+          "description": "Filter by comment (like match)",
           "type": "string"
         },
         "serviceID": {
@@ -2058,6 +2050,137 @@
     "outputSchema": null
   },
   {
+    "name": "centreon_monitoring_resource_count",
+    "title": "",
+    "description": "Count the hosts, services, and metaservices that match a set of filters and return the exact number, without the resources themselves. Use this when only the number matters, or when centreon_monitoring_resource_list reports is_approximate as true in its meta, which means its total is too low; to see the resources use that list, and for totals per status without filters use centreon_monitoring_host_status_counts and centreon_monitoring_service_status_counts. Takes the same optional filters as the list: search (resource name, like match), hostName (a host and its services, like match), monitoringServer (exact poller name); resourceTypes (host, service, metaservice), statuses (OK, WARNING, CRITICAL, DOWN, ...), statusTypes (hard, soft), states (unhandled_problems, acknowledged, in_downtime, ...; leave it out for any state); hostGroups, serviceGroups, hostCategories, serviceCategories, hostSeverities, serviceSeverities (exact name, any of; look the names up with centreon_monitoring_resource_lookup). Multiple values in one filter match any of them, and the filters then apply together; with no filter it counts every resource. A count with search or hostName can take several seconds on a large platform. Reflects current engine state, not stored configuration. Read-only.",
+    "annotations": {
+      "title": "Count monitoring resources",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "hostCategories": {
+          "description": "Filter by host category name (exact match, any of)",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "hostGroups": {
+          "description": "Filter by host group name (exact match, any of)",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "hostName": {
+          "description": "Filter by host name (like match); matches the host and every service on it",
+          "type": "string"
+        },
+        "hostSeverities": {
+          "description": "Filter by host severity name (exact match, any of); matches the host and every service on it",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "monitoringServer": {
+          "description": "Filter by monitoring server (poller) name (exact match)",
+          "type": "string"
+        },
+        "resourceTypes": {
+          "description": "Filter by resource type. Allowed: host, service, metaservice",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "search": {
+          "description": "Filter by resource name (like match on host and service names)",
+          "type": "string"
+        },
+        "serviceCategories": {
+          "description": "Filter by service category name (exact match, any of)",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "serviceGroups": {
+          "description": "Filter by service group name (exact match, any of)",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "serviceSeverities": {
+          "description": "Filter by service severity name (exact match, any of)",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "states": {
+          "description": "Filter by state. Allowed: unhandled_problems, resources_problems, in_downtime, acknowledged, in_flapping. Omit for resources in any state",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "statusTypes": {
+          "description": "Filter by status type. Allowed: hard, soft",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "statuses": {
+          "description": "Filter by status (uppercase). Allowed: OK, UP, WARNING, DOWN, CRITICAL, UNREACHABLE, UNKNOWN, PENDING",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "outputSchema": null
+  },
+  {
     "name": "centreon_monitoring_resource_host_get",
     "title": "",
     "description": "Fetch one host's real-time monitoring status through Centreon's unified resource API, given its numeric id. Use this for the resource-view representation of a host; for the host-endpoint representation of the same live state use centreon_monitoring_host_get. Requires id; returns live engine state rather than stored configuration. Read-only.",
@@ -2086,7 +2209,7 @@
   {
     "name": "centreon_monitoring_resource_list",
     "title": "",
-    "description": "List hosts and services together in Centreon's unified resource view, each with its real-time monitoring status. Use this when you want hosts and services in one combined stream; for only hosts use centreon_monitoring_host_list and for only services use centreon_monitoring_service_list. Optional filters: search (resource name, like match), hostName (a host and its services, like match), monitoringServer (exact poller name); resourceTypes (host, service, metaservice), statuses (OK, WARNING, CRITICAL, DOWN, ...), statusTypes (hard, soft), states (unhandled_problems, acknowledged, in_downtime, ...); hostGroups, serviceGroups, hostCategories, serviceCategories (exact name, any of); plus sortBy (name, status, last_status_change) with sortOrder (ASC or DESC). Multiple values in one filter match any of them, and the filters then apply together. Paginates with page (default 1) and limit (default 30, max 100) and reflects current engine state, not stored configuration. Read-only.",
+    "description": "List hosts and services together in Centreon's unified resource view, each with its real-time monitoring status. Use this when you want hosts and services in one combined stream; for only hosts use centreon_monitoring_host_list and for only services use centreon_monitoring_service_list. Optional filters: search (resource name, like match), hostName (a host and its services, like match), monitoringServer (exact poller name); resourceTypes (host, service, metaservice), statuses (OK, WARNING, CRITICAL, DOWN, ...), statusTypes (hard, soft), states (unhandled_problems, acknowledged, in_downtime, ...; leave it out for any state); hostGroups, serviceGroups, hostCategories, serviceCategories, hostSeverities, serviceSeverities (exact name, any of; look the names up with centreon_monitoring_resource_lookup); plus sortBy (name, status, last_status_change) with sortOrder (ASC or DESC). Multiple values in one filter match any of them, and the filters then apply together. When is_approximate is true in meta, more resources match than total says, and later pages still return them; use centreon_monitoring_resource_count for the exact number. Paginates with page (default 1) and limit (default 30, max 100) and reflects current engine state, not stored configuration. Read-only.",
     "annotations": {
       "title": "List monitoring resources",
       "readOnlyHint": true,
@@ -2120,6 +2243,16 @@
         "hostName": {
           "description": "Filter by host name (like match); matches the host and every service on it",
           "type": "string"
+        },
+        "hostSeverities": {
+          "description": "Filter by host severity name (exact match, any of); matches the host and every service on it",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
         },
         "limit": {
           "description": "Results per page (default 30, max 100)",
@@ -2167,6 +2300,16 @@
             "array"
           ]
         },
+        "serviceSeverities": {
+          "description": "Filter by service severity name (exact match, any of)",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
         "sortBy": {
           "description": "Sort field: name, status, or last_status_change (status sorts by severity)",
           "type": "string"
@@ -2176,7 +2319,7 @@
           "type": "string"
         },
         "states": {
-          "description": "Filter by state. Allowed: unhandled_problems, resources_problems, in_downtime, acknowledged, in_flapping, all",
+          "description": "Filter by state. Allowed: unhandled_problems, resources_problems, in_downtime, acknowledged, in_flapping. Omit for resources in any state",
           "items": {
             "type": "string"
           },
@@ -2206,6 +2349,44 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "outputSchema": null
+  },
+  {
+    "name": "centreon_monitoring_resource_lookup",
+    "title": "",
+    "description": "Look up the exact names that the group, category, and severity filters of centreon_monitoring_resource_list and centreon_monitoring_resource_count take, limited to those a monitored resource uses. Set filter to the input you want names for (hostGroups, serviceGroups, hostCategories, serviceCategories, hostSeverities, or serviceSeverities) and pass a returned name to that same input; set it to serviceNames for the distinct names of the monitored services, which go into the search input. For the stored configuration of these objects, unused ones included, use centreon_host_group_list, centreon_service_group_list, centreon_host_category_list, centreon_service_category_list, centreon_host_severity_list, or centreon_service_severity_list; saved user filters are a different thing, see centreon_user_filter_list. Centreon leaves out a severity that has no icon. Supports name search and pagination (page 1, limit 30, max 100). Read-only.",
+    "annotations": {
+      "title": "Look up resource filter names",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "filter": {
+          "description": "Which names to look up: hostGroups, serviceGroups, hostCategories, serviceCategories, hostSeverities, serviceSeverities, or serviceNames",
+          "type": "string"
+        },
+        "limit": {
+          "description": "Results per page (default 30, max 100)",
+          "type": "integer"
+        },
+        "page": {
+          "description": "Page number (default 1)",
+          "type": "integer"
+        },
+        "search": {
+          "description": "Filter by name (like match)",
+          "type": "string"
+        }
+      },
+      "required": [
+        "filter"
+      ],
       "type": "object"
     },
     "outputSchema": null
@@ -2475,7 +2656,7 @@
   {
     "name": "centreon_resource_acknowledge",
     "title": "",
-    "description": "Acknowledge an active problem on a monitored host or service so Centreon stops repeat notifications while someone investigates, identifying the resource by type (host, service, or metaservice) and id, plus the parent host id for a service, and attaching a required comment. Use this for an ongoing incident; use centreon_resource_downtime to silence a resource during planned maintenance, or centreon_resource_comment to annotate without suppressing notifications. Optional flags keep the acknowledgement sticky until recovery, notify contacts, and persist the comment; clear a host or service acknowledgement later with centreon_acknowledgement_host_cancel or centreon_acknowledgement_service_cancel. Writes to Centreon.",
+    "description": "Acknowledge an active problem on a monitored host, service, or metaservice so Centreon stops repeat notifications while someone investigates, identifying the resource by type (host, service, or metaservice) and id, plus the parent host id for a service, and attaching a required comment. Use this for an ongoing incident; use centreon_resource_downtime to silence a resource during planned maintenance, or centreon_resource_comment to annotate without suppressing notifications. A host is acknowledged alone unless withServices is true, which also acknowledges every service on it and is refused for any other type. Optional flags keep the acknowledgement sticky until recovery, notify contacts, persist the comment, and set whether Centreon checks the resource at once (forceActiveChecks; omit it to keep the Centreon setting). Centreon reports success even when it skips a resource that does not exist or that the user may not acknowledge, so confirm with centreon_monitoring_resource_list. Clear the acknowledgement later with centreon_resource_acknowledgement_cancel. Writes to Centreon.",
     "annotations": {
       "title": "Acknowledge resource",
       "readOnlyHint": false,
@@ -2489,6 +2670,13 @@
         "comment": {
           "description": "Acknowledgement comment",
           "type": "string"
+        },
+        "forceActiveChecks": {
+          "description": "Check the acknowledged resource at once (true) or not (false). Omit to keep the Centreon setting",
+          "type": [
+            "null",
+            "boolean"
+          ]
         },
         "id": {
           "description": "Resource ID",
@@ -2513,12 +2701,55 @@
         "type": {
           "description": "Resource type: host, service, or metaservice",
           "type": "string"
+        },
+        "withServices": {
+          "description": "Also acknowledge every service on the host (default false; only for type host)",
+          "type": "boolean"
         }
       },
       "required": [
         "type",
         "id",
         "comment"
+      ],
+      "type": "object"
+    },
+    "outputSchema": null
+  },
+  {
+    "name": "centreon_resource_acknowledgement_cancel",
+    "title": "",
+    "description": "Remove the acknowledgement from a monitored host, service, or metaservice so its problem notifications resume while the problem lasts, identifying the resource by type (host, service, or metaservice) and id, plus the parent host id for a service. Use this to reverse centreon_resource_acknowledge, and for a metaservice, which no other tool can clear; centreon_acknowledgement_host_cancel and centreon_acknowledgement_service_cancel do the same for one host or one service. A host is cleared alone unless withServices is true, which also clears every service on it and is refused for any other type. Centreon reports success even when there was nothing to remove, the resource does not exist, or the user may not act on it, so confirm with centreon_monitoring_resource_list. Destructive: a removed acknowledgement cannot be restored, only created again. Writes to Centreon.",
+    "annotations": {
+      "title": "Cancel resource acknowledgement",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "Resource ID",
+          "type": "integer"
+        },
+        "parentID": {
+          "description": "Parent host ID (required for services)",
+          "type": "integer"
+        },
+        "type": {
+          "description": "Resource type: host, service, or metaservice",
+          "type": "string"
+        },
+        "withServices": {
+          "description": "Also remove the acknowledgement of every service on the host (default false; only for type host)",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "id"
       ],
       "type": "object"
     },
@@ -2602,7 +2833,7 @@
   {
     "name": "centreon_resource_downtime",
     "title": "",
-    "description": "Schedule a maintenance downtime window on a monitored host or service to suppress its alerts and notifications between an RFC3339 start and end time, identifying the resource by type (host, service, or metaservice) and id, plus the parent host id for a service. Use this for planned maintenance; use centreon_resource_acknowledge to silence an unplanned problem that is already active. Fixed downtime covers the whole window while flexible downtime starts on the first problem and runs for the given duration; cancel a host or service downtime with centreon_downtime_host_cancel or centreon_downtime_service_cancel. Writes to Centreon.",
+    "description": "Schedule a maintenance downtime window on a monitored host, service, or metaservice to suppress its alerts and notifications between an RFC3339 start and end time, identifying the resource by type (host, service, or metaservice) and id, plus the parent host id for a service. Use this for planned maintenance; use centreon_resource_acknowledge to silence an unplanned problem that is already active. A host gets the downtime alone unless withServices is true, which also schedules it on every service of the host and is refused for any other type. Fixed downtime covers the whole window while flexible downtime starts on the first problem and runs for the given duration. Centreon reports success even when it skips a resource the user may not act on, so confirm with centreon_downtime_list. Cancel a host or service downtime with centreon_downtime_host_cancel or centreon_downtime_service_cancel. For a metaservice, and for the services included by withServices, whose separate downtimes centreon_downtime_host_cancel leaves in place, find the IDs in centreon_downtime_list by the comment and cancel each with centreon_downtime_cancel. Writes to Centreon.",
     "annotations": {
       "title": "Schedule resource downtime",
       "readOnlyHint": false,
@@ -2644,6 +2875,10 @@
         "type": {
           "description": "Resource type: host, service, or metaservice",
           "type": "string"
+        },
+        "withServices": {
+          "description": "Also schedule the downtime on every service of the host (default false; only for type host)",
+          "type": "boolean"
         }
       },
       "required": [

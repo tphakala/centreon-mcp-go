@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -70,9 +71,21 @@ func RegisterMonitoringTools(s *policy.Registrar, client *centreon.Client, logge
 
 	addTool(s, policy.Read, &mcp.Tool{
 		Name:        "centreon_monitoring_resource_list",
-		Description: "List hosts and services together in Centreon's unified resource view, each with its real-time monitoring status. Use this when you want hosts and services in one combined stream; for only hosts use centreon_monitoring_host_list and for only services use centreon_monitoring_service_list. Optional filters: search (resource name, like match), hostName (a host and its services, like match), monitoringServer (exact poller name); resourceTypes (host, service, metaservice), statuses (OK, WARNING, CRITICAL, DOWN, ...), statusTypes (hard, soft), states (unhandled_problems, acknowledged, in_downtime, ...); hostGroups, serviceGroups, hostCategories, serviceCategories (exact name, any of); plus sortBy (name, status, last_status_change) with sortOrder (ASC or DESC). Multiple values in one filter match any of them, and the filters then apply together. Paginates with page (default 1) and limit (default 30, max 100) and reflects current engine state, not stored configuration. Read-only.",
+		Description: "List hosts and services together in Centreon's unified resource view, each with its real-time monitoring status. Use this when you want hosts and services in one combined stream; for only hosts use centreon_monitoring_host_list and for only services use centreon_monitoring_service_list. Optional filters: search (resource name, like match), hostName (a host and its services, like match), monitoringServer (exact poller name); resourceTypes (host, service, metaservice), statuses (OK, WARNING, CRITICAL, DOWN, ...), statusTypes (hard, soft), states (unhandled_problems, acknowledged, in_downtime, ...; leave it out for any state); hostGroups, serviceGroups, hostCategories, serviceCategories, hostSeverities, serviceSeverities (exact name, any of; look the names up with centreon_monitoring_resource_lookup); plus sortBy (name, status, last_status_change) with sortOrder (ASC or DESC). Multiple values in one filter match any of them, and the filters then apply together. When is_approximate is true in meta, more resources match than total says, and later pages still return them; use centreon_monitoring_resource_count for the exact number. Paginates with page (default 1) and limit (default 30, max 100) and reflects current engine state, not stored configuration. Read-only.",
 		Annotations: readOnlyTool("List monitoring resources"),
 	}, monitoringResourceListHandler(client, logger))
+
+	addTool(s, policy.Read, &mcp.Tool{
+		Name:        "centreon_monitoring_resource_count",
+		Description: "Count the hosts, services, and metaservices that match a set of filters and return the exact number, without the resources themselves. Use this when only the number matters, or when centreon_monitoring_resource_list reports is_approximate as true in its meta, which means its total is too low; to see the resources use that list, and for totals per status without filters use centreon_monitoring_host_status_counts and centreon_monitoring_service_status_counts. Takes the same optional filters as the list: search (resource name, like match), hostName (a host and its services, like match), monitoringServer (exact poller name); resourceTypes (host, service, metaservice), statuses (OK, WARNING, CRITICAL, DOWN, ...), statusTypes (hard, soft), states (unhandled_problems, acknowledged, in_downtime, ...; leave it out for any state); hostGroups, serviceGroups, hostCategories, serviceCategories, hostSeverities, serviceSeverities (exact name, any of; look the names up with centreon_monitoring_resource_lookup). Multiple values in one filter match any of them, and the filters then apply together; with no filter it counts every resource. A count with search or hostName can take several seconds on a large platform. Reflects current engine state, not stored configuration. Read-only.",
+		Annotations: readOnlyTool("Count monitoring resources"),
+	}, monitoringResourceCountHandler(client, logger))
+
+	addTool(s, policy.Read, &mcp.Tool{
+		Name:        "centreon_monitoring_resource_lookup",
+		Description: "Look up the exact names that the group, category, and severity filters of centreon_monitoring_resource_list and centreon_monitoring_resource_count take, limited to those a monitored resource uses. Set filter to the input you want names for (hostGroups, serviceGroups, hostCategories, serviceCategories, hostSeverities, or serviceSeverities) and pass a returned name to that same input; set it to serviceNames for the distinct names of the monitored services, which go into the search input. For the stored configuration of these objects, unused ones included, use centreon_host_group_list, centreon_service_group_list, centreon_host_category_list, centreon_service_category_list, centreon_host_severity_list, or centreon_service_severity_list; saved user filters are a different thing, see centreon_user_filter_list. Centreon leaves out a severity that has no icon. Supports name search and pagination (page 1, limit 30, max 100). Read-only.",
+		Annotations: readOnlyTool("Look up resource filter names"),
+	}, monitoringResourceLookupHandler(client, logger))
 
 	addTool(s, policy.Read, &mcp.Tool{
 		Name:        "centreon_monitoring_resource_host_get",
@@ -254,75 +267,120 @@ var resourceSortFields = map[string]string{
 	"last_status_change": "last_status_change",
 }
 
-// MonitoringResourceListInput is the input for centreon_monitoring_resource_list.
-// The unified resources endpoint honors search and sort_by, so this tool exposes
-// name, host and poller filters plus sorting, unlike the other monitoring list
-// tools. The array filters (types, statuses, groups, categories) map to the
-// endpoint's structured query parameters; the Centreon resources endpoint
-// combines multiple values within one filter as OR and different filters as AND
-// (per its documented behavior; not verified against a live instance here).
-type MonitoringResourceListInput struct {
-	Page             int    `json:"page,omitempty"             jsonschema:"Page number (default 1)"`
-	Limit            int    `json:"limit,omitempty"            jsonschema:"Results per page (default 30, max 100)"`
+// ResourceFilterInput holds the filters shared by
+// centreon_monitoring_resource_list and centreon_monitoring_resource_count. It is
+// embedded, so both tools take the same inputs with the same descriptions. The
+// array filters map to the structured query parameters of the resources endpoint,
+// which combines multiple values within one filter as OR and different filters as
+// AND (per its documented behavior; not verified against a live instance here).
+type ResourceFilterInput struct {
 	Search           string `json:"search,omitempty"           jsonschema:"Filter by resource name (like match on host and service names)"`
 	HostName         string `json:"hostName,omitempty"         jsonschema:"Filter by host name (like match); matches the host and every service on it"`
 	MonitoringServer string `json:"monitoringServer,omitempty" jsonschema:"Filter by monitoring server (poller) name (exact match)"`
-	SortBy           string `json:"sortBy,omitempty"           jsonschema:"Sort field: name, status, or last_status_change (status sorts by severity)"`
-	SortOrder        string `json:"sortOrder,omitempty"        jsonschema:"Sort direction: ASC (default) or DESC; requires sortBy"`
 
 	ResourceTypes     []string `json:"resourceTypes,omitempty"     jsonschema:"Filter by resource type. Allowed: host, service, metaservice"`
 	Statuses          []string `json:"statuses,omitempty"          jsonschema:"Filter by status (uppercase). Allowed: OK, UP, WARNING, DOWN, CRITICAL, UNREACHABLE, UNKNOWN, PENDING"`
 	StatusTypes       []string `json:"statusTypes,omitempty"       jsonschema:"Filter by status type. Allowed: hard, soft"`
-	States            []string `json:"states,omitempty"            jsonschema:"Filter by state. Allowed: unhandled_problems, resources_problems, in_downtime, acknowledged, in_flapping, all"`
+	States            []string `json:"states,omitempty"            jsonschema:"Filter by state. Allowed: unhandled_problems, resources_problems, in_downtime, acknowledged, in_flapping. Omit for resources in any state"`
 	HostGroups        []string `json:"hostGroups,omitempty"        jsonschema:"Filter by host group name (exact match, any of)"`
 	ServiceGroups     []string `json:"serviceGroups,omitempty"     jsonschema:"Filter by service group name (exact match, any of)"`
 	HostCategories    []string `json:"hostCategories,omitempty"    jsonschema:"Filter by host category name (exact match, any of)"`
 	ServiceCategories []string `json:"serviceCategories,omitempty" jsonschema:"Filter by service category name (exact match, any of)"`
+	HostSeverities    []string `json:"hostSeverities,omitempty"    jsonschema:"Filter by host severity name (exact match, any of); matches the host and every service on it"`
+	ServiceSeverities []string `json:"serviceSeverities,omitempty" jsonschema:"Filter by service severity name (exact match, any of)"`
+}
+
+// MonitoringResourceListInput is the input for centreon_monitoring_resource_list.
+// The unified resources endpoint honors search and sort_by, so this tool exposes
+// filters and sorting, unlike the other monitoring list tools.
+type MonitoringResourceListInput struct {
+	Page  int `json:"page,omitempty"  jsonschema:"Page number (default 1)"`
+	Limit int `json:"limit,omitempty" jsonschema:"Results per page (default 30, max 100)"`
+
+	ResourceFilterInput
+
+	SortBy    string `json:"sortBy,omitempty"    jsonschema:"Sort field: name, status, or last_status_change (status sorts by severity)"`
+	SortOrder string `json:"sortOrder,omitempty" jsonschema:"Sort direction: ASC (default) or DESC; requires sortBy"`
+}
+
+// The values Centreon accepts for the enumerated resource filters, next to
+// resourceTypes. Any other value is answered with HTTP 500, "all" for states
+// included (FindResourcesRequestValidator.php:87-111 in Centreon Web 25.10.20 and
+// 26.10.2). The match is case-sensitive.
+var (
+	resourceStatuses    = []string{"OK", "UP", "WARNING", "DOWN", "CRITICAL", "UNREACHABLE", "UNKNOWN", "PENDING"}
+	resourceStatusTypes = []string{"hard", "soft"}
+	resourceStates      = []string{"unhandled_problems", "resources_problems", "in_downtime", "acknowledged", "in_flapping"}
+)
+
+// validateResourceFilters refuses a value outside the enumerated filters, so the
+// caller learns which values are allowed instead of getting Centreon's HTTP 500.
+func validateResourceFilters(in *ResourceFilterInput) error {
+	for _, f := range []struct {
+		name            string
+		values, allowed []string
+	}{
+		{"resourceTypes", in.ResourceTypes, resourceTypes},
+		{"statuses", in.Statuses, resourceStatuses},
+		{"statusTypes", in.StatusTypes, resourceStatusTypes},
+		{"states", in.States, resourceStates},
+	} {
+		for _, v := range nonEmptyTrimmed(f.values) {
+			if !slices.Contains(f.allowed, v) {
+				return fmt.Errorf("invalid %s value %q: must be one of %s (omit %s to match any)", f.name, v, strings.Join(f.allowed, ", "), f.name)
+			}
+		}
+	}
+	return nil
 }
 
 // buildMonitoringResourceListOptions converts a MonitoringResourceListInput into
 // centreon.ListOption values for the unified monitoring/resources endpoint. It
-// returns an error for an invalid sort field or direction so the handler can
-// reject the request before calling the API.
+// returns an error for an invalid filter value, sort field or direction so the
+// handler can reject the request before calling the API.
 func buildMonitoringResourceListOptions(in *MonitoringResourceListInput) ([]centreon.ListOption, error) {
-	opts := pagingOptions(in.Page, in.Limit)
+	filters, err := buildResourceFilterOptions(&in.ResourceFilterInput)
+	if err != nil {
+		return nil, err
+	}
+	return appendResourceSort(append(pagingOptions(in.Page, in.Limit), filters...), in.SortBy, in.SortOrder)
+}
+
+// buildResourceFilterOptions validates the filters and converts them into
+// centreon.ListOption values, for the list and the count alike.
+func buildResourceFilterOptions(in *ResourceFilterInput) ([]centreon.ListOption, error) {
+	if err := validateResourceFilters(in); err != nil {
+		return nil, err
+	}
+	var opts []centreon.ListOption
 	if f := buildResourceSearchFilter(in); f != nil {
 		opts = append(opts, centreon.WithSearch(f))
 	}
-	opts = appendResourceArrayFilters(opts, in)
-	return appendResourceSort(opts, in.SortBy, in.SortOrder)
+	return appendResourceArrayFilters(opts, in), nil
 }
 
-// appendResourceArrayFilters appends the structured array-filter options (types,
-// statuses, groups, categories) for every filter that has at least one non-blank
-// value. Blank entries are dropped, and a filter with no surviving value emits no
-// query parameter. Values are passed through verbatim; Centreon validates them
-// server-side, so an invalid value surfaces as an API error rather than being
-// silently rewritten here.
-func appendResourceArrayFilters(opts []centreon.ListOption, in *MonitoringResourceListInput) []centreon.ListOption {
-	if v := nonEmptyTrimmed(in.ResourceTypes); v != nil {
-		opts = append(opts, centreon.WithResourceTypes(v...))
-	}
-	if v := nonEmptyTrimmed(in.Statuses); v != nil {
-		opts = append(opts, centreon.WithStatuses(v...))
-	}
-	if v := nonEmptyTrimmed(in.StatusTypes); v != nil {
-		opts = append(opts, centreon.WithStatusTypes(v...))
-	}
-	if v := nonEmptyTrimmed(in.States); v != nil {
-		opts = append(opts, centreon.WithStates(v...))
-	}
-	if v := nonEmptyTrimmed(in.HostGroups); v != nil {
-		opts = append(opts, centreon.WithHostGroupNames(v...))
-	}
-	if v := nonEmptyTrimmed(in.ServiceGroups); v != nil {
-		opts = append(opts, centreon.WithServiceGroupNames(v...))
-	}
-	if v := nonEmptyTrimmed(in.HostCategories); v != nil {
-		opts = append(opts, centreon.WithHostCategoryNames(v...))
-	}
-	if v := nonEmptyTrimmed(in.ServiceCategories); v != nil {
-		opts = append(opts, centreon.WithServiceCategoryNames(v...))
+// appendResourceArrayFilters appends the structured array-filter options for
+// every filter that has at least one non-blank value. Blank entries are dropped,
+// and a filter with no surviving value emits no query parameter.
+func appendResourceArrayFilters(opts []centreon.ListOption, in *ResourceFilterInput) []centreon.ListOption {
+	for _, f := range []struct {
+		values []string
+		option func(...string) centreon.ListOption
+	}{
+		{in.ResourceTypes, centreon.WithResourceTypes},
+		{in.Statuses, centreon.WithStatuses},
+		{in.StatusTypes, centreon.WithStatusTypes},
+		{in.States, centreon.WithStates},
+		{in.HostGroups, centreon.WithHostGroupNames},
+		{in.ServiceGroups, centreon.WithServiceGroupNames},
+		{in.HostCategories, centreon.WithHostCategoryNames},
+		{in.ServiceCategories, centreon.WithServiceCategoryNames},
+		{in.HostSeverities, centreon.WithHostSeverityNames},
+		{in.ServiceSeverities, centreon.WithServiceSeverityNames},
+	} {
+		if v := nonEmptyTrimmed(f.values); v != nil {
+			opts = append(opts, f.option(v...))
+		}
 	}
 	return opts
 }
@@ -364,7 +422,7 @@ func versionSensitiveReason(err error) string {
 
 // buildResourceSearchFilter combines the optional name, host and poller filters in
 // a fixed order for deterministic output. It returns nil when no filter is set.
-func buildResourceSearchFilter(in *MonitoringResourceListInput) centreon.Filter {
+func buildResourceSearchFilter(in *ResourceFilterInput) centreon.Filter {
 	var filters []centreon.Filter
 	if s := strings.TrimSpace(in.Search); s != "" {
 		filters = append(filters, centreon.Lk(searchFieldName, wrapLikePattern(s)))
@@ -429,6 +487,80 @@ func monitoringResourceListHandler(client *centreon.Client, logger *slog.Logger)
 		}
 		logger.Debug("centreon_monitoring_resource_list completed", "results", len(resp.Result), "total", resp.Meta.Total)
 		res, anyVal := listResult(resp)
+		return res, anyVal, nil
+	}
+}
+
+// resourceCount is the result of centreon_monitoring_resource_count.
+type resourceCount struct {
+	Count int `json:"count"`
+}
+
+func monitoringResourceCountHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in ResourceFilterInput) (*mcp.CallToolResult, any, error) {
+	return func(ctx context.Context, _ *mcp.CallToolRequest, in ResourceFilterInput) (*mcp.CallToolResult, any, error) {
+		logger.Debug("centreon_monitoring_resource_count", "search", in.Search, "hostName", in.HostName, "monitoringServer", in.MonitoringServer)
+		opts, err := buildResourceFilterOptions(&in)
+		if err != nil {
+			logger.Error("failed: centreon_monitoring_resource_count", "error", err)
+			res, anyVal := errorResult("centreon_monitoring_resource_count: invalid input: %v", err)
+			return res, anyVal, nil
+		}
+		count, err := client.Monitoring.Count(ctx, opts...)
+		if err != nil {
+			reason := versionSensitiveReason(err)
+			logger.Error("failed: centreon_monitoring_resource_count", "error", reason)
+			res, anyVal := errorResult("failed: centreon_monitoring_resource_count: %s", reason)
+			return res, anyVal, nil
+		}
+		res, anyVal := jsonResult(resourceCount{Count: count})
+		return res, anyVal, nil
+	}
+}
+
+// ResourceLookupInput is the input for centreon_monitoring_resource_lookup.
+type ResourceLookupInput struct {
+	Filter string `json:"filter"           jsonschema:"Which names to look up: hostGroups, serviceGroups, hostCategories, serviceCategories, hostSeverities, serviceSeverities, or serviceNames"`
+	Page   int    `json:"page,omitempty"   jsonschema:"Page number (default 1)"`
+	Limit  int    `json:"limit,omitempty"  jsonschema:"Results per page (default 30, max 100)"`
+	Search string `json:"search,omitempty" jsonschema:"Filter by name (like match)"`
+}
+
+// resourceLookup is one lookup list of centreon_monitoring_resource_lookup. filter
+// is the value that selects it: the JSON name of the ResourceFilterInput field
+// that takes the names, or serviceNames.
+type resourceLookup struct {
+	filter string
+	list   func(ctx context.Context, logger *slog.Logger, in ListInput) (*mcp.CallToolResult, any, error)
+}
+
+// newResourceLookup binds one lookup list of the client. Every list takes a search
+// on name (centreon-go-client v2.7.0 monitoring_lookups.go:56-60).
+func newResourceLookup[T any](filter string, svc *centreon.MonitoringLookupService[T]) resourceLookup {
+	return resourceLookup{filter, func(ctx context.Context, logger *slog.Logger, in ListInput) (*mcp.CallToolResult, any, error) {
+		return commonListHandler(ctx, logger, "centreon_monitoring_resource_lookup", in, svc.List)
+	}}
+}
+
+func monitoringResourceLookupHandler(client *centreon.Client, logger *slog.Logger) func(ctx context.Context, req *mcp.CallToolRequest, in ResourceLookupInput) (*mcp.CallToolResult, any, error) {
+	lookups := []resourceLookup{
+		newResourceLookup("hostGroups", client.MonitoringHostGroups),
+		newResourceLookup("serviceGroups", client.MonitoringServiceGroups),
+		newResourceLookup("hostCategories", client.MonitoringHostCategories),
+		newResourceLookup("serviceCategories", client.MonitoringServiceCategories),
+		newResourceLookup("hostSeverities", client.MonitoringHostSeverities),
+		newResourceLookup("serviceSeverities", client.MonitoringServiceSeverities),
+		newResourceLookup("serviceNames", client.MonitoringServiceNames),
+	}
+	return func(ctx context.Context, _ *mcp.CallToolRequest, in ResourceLookupInput) (*mcp.CallToolResult, any, error) {
+		logger.Debug("centreon_monitoring_resource_lookup", "filter", in.Filter)
+		allowed := make([]string, 0, len(lookups))
+		for _, l := range lookups {
+			if l.filter == in.Filter {
+				return l.list(ctx, logger, ListInput{Page: in.Page, Limit: in.Limit, Search: in.Search})
+			}
+			allowed = append(allowed, l.filter)
+		}
+		res, anyVal := errorResult("invalid filter %q: must be one of %s", in.Filter, strings.Join(allowed, ", "))
 		return res, anyVal, nil
 	}
 }
