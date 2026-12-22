@@ -18,19 +18,19 @@ import (
 func RegisterOperationsTools(s *policy.Registrar, client *centreon.Client, logger *slog.Logger) {
 	addTool(s, policy.Write, &mcp.Tool{
 		Name:        "centreon_resource_acknowledge",
-		Description: "Acknowledge an active problem on a monitored host, service, or metaservice so Centreon stops repeat notifications while someone investigates, identifying the resource by type (host, service, or metaservice) and id, plus the parent host id for a service, and attaching a required comment. Use this for an ongoing incident; use centreon_resource_downtime to silence a resource during planned maintenance, or centreon_resource_comment to annotate without suppressing notifications. A host is acknowledged alone unless withServices is true, which also acknowledges every service on it and is refused for any other type. Optional flags keep the acknowledgement sticky until recovery, notify contacts, persist the comment, and set whether Centreon checks the resource at once (forceActiveChecks; omit it to keep the Centreon setting). Centreon reports success even when it skips a resource that does not exist or that the user may not acknowledge, so confirm with centreon_monitoring_resource_list. Clear the acknowledgement later with centreon_resource_acknowledgement_cancel. Writes to Centreon.",
+		Description: "Acknowledge an active problem on a monitored host, service, or metaservice so Centreon stops repeat notifications while someone investigates, identifying the resource by type (host, service, or metaservice) and id, plus the parent host id for a service, and attaching a required comment. Use this for an ongoing incident; use centreon_resource_downtime to silence a resource during planned maintenance, or centreon_resource_comment to annotate without suppressing notifications. A host is acknowledged alone unless withServices is true, which also acknowledges every service on it and is refused for any other type. Optional flags keep the acknowledgement sticky until recovery, notify contacts, persist the comment, and set whether Centreon checks the resource at once (forceActiveChecks; omit it to keep the Centreon setting). Centreon reports success even when it skips a resource that does not exist or that the user may not acknowledge, or leaves out the services because the user may not act on services, so confirm with centreon_monitoring_resource_list. Clear the acknowledgement later with centreon_resource_acknowledgement_cancel. Writes to Centreon.",
 		Annotations: createTool("Acknowledge resource"),
 	}, bulkAcknowledgeHandler(client, logger))
 
 	addTool(s, policy.Delete, &mcp.Tool{
 		Name:        "centreon_resource_acknowledgement_cancel",
-		Description: "Remove the acknowledgement from a monitored host, service, or metaservice so its problem notifications resume while the problem lasts, identifying the resource by type (host, service, or metaservice) and id, plus the parent host id for a service. Use this to reverse centreon_resource_acknowledge, and for a metaservice, which no other tool can clear; centreon_acknowledgement_host_cancel and centreon_acknowledgement_service_cancel do the same for one host or one service. A host is cleared alone unless withServices is true, which also clears every service on it and is refused for any other type. Centreon reports success even when there was nothing to remove, the resource does not exist, or the user may not act on it, so confirm with centreon_monitoring_resource_list. Destructive: a removed acknowledgement cannot be restored, only created again. Writes to Centreon.",
+		Description: "Remove the acknowledgement from a monitored host, service, or metaservice so its problem notifications resume while the problem lasts, identifying the resource by type (host, service, or metaservice) and id, plus the parent host id for a service. Use this to reverse centreon_resource_acknowledge, and for a metaservice, which no other tool can clear; centreon_acknowledgement_host_cancel and centreon_acknowledgement_service_cancel do the same for one host or one service. A host is cleared alone unless withServices is true, which also clears every service on it and is refused for any other type. Centreon reports success even when there was nothing to remove, the resource does not exist, or the user may not act on it or on services, so confirm with centreon_monitoring_resource_list. Destructive: a removed acknowledgement cannot be restored, only created again. Writes to Centreon.",
 		Annotations: deleteTool("Cancel resource acknowledgement"),
 	}, bulkAcknowledgementCancelHandler(client, logger))
 
 	addTool(s, policy.Write, &mcp.Tool{
 		Name:        "centreon_resource_downtime",
-		Description: "Schedule a maintenance downtime window on a monitored host, service, or metaservice to suppress its alerts and notifications between an RFC3339 start and end time, identifying the resource by type (host, service, or metaservice) and id, plus the parent host id for a service. Use this for planned maintenance; use centreon_resource_acknowledge to silence an unplanned problem that is already active. A host gets the downtime alone unless withServices is true, which also schedules it on every service of the host and is refused for any other type. Fixed downtime covers the whole window while flexible downtime starts on the first problem and runs for the given duration. Centreon reports success even when it skips a resource the user may not act on, so confirm with centreon_downtime_list. Cancel a host or service downtime with centreon_downtime_host_cancel or centreon_downtime_service_cancel. For a metaservice, and for the services included by withServices, whose separate downtimes centreon_downtime_host_cancel leaves in place, find the IDs in centreon_downtime_list by the comment and cancel each with centreon_downtime_cancel. Writes to Centreon.",
+		Description: "Schedule a maintenance downtime window on a monitored host, service, or metaservice to suppress its alerts and notifications between an RFC3339 start and end time, identifying the resource by type (host, service, or metaservice) and id, plus the parent host id for a service. Use this for planned maintenance; use centreon_resource_acknowledge to silence an unplanned problem that is already active. A host gets the downtime alone unless withServices is true, which also schedules it on every service of the host and is refused for any other type. Fixed downtime covers the whole window while flexible downtime starts on the first problem and runs for the given duration. Centreon reports success even when it skips a resource the user may not act on, or leaves out the services because the user may not act on services, so confirm with centreon_downtime_list. Cancel a host or service downtime with centreon_downtime_host_cancel or centreon_downtime_service_cancel. For a metaservice, and for the services included by withServices, whose separate downtimes centreon_downtime_host_cancel leaves in place, find the IDs in centreon_downtime_list by the comment and cancel each with centreon_downtime_cancel. Writes to Centreon.",
 		Annotations: createTool("Schedule resource downtime"),
 	}, bulkDowntimeHandler(client, logger))
 
@@ -105,8 +105,11 @@ func newParentRef(id int) *centreon.ParentRef {
 	return &centreon.ParentRef{ID: id}
 }
 
-// servicesNote words the scope of a host operation for a success text, and is
-// empty for the other types.
+// servicesNote words the scope that was asked of a host operation for a success
+// text, and is empty for the other types. Centreon can apply less: it drops
+// withServices without an error for a user who may not act on services
+// (AcknowledgementController.php:714 and :773, DowntimeController.php:687 in
+// Centreon Web 25.10.20 and 26.10.2).
 func servicesNote(t string, withServices bool) string {
 	switch {
 	case t != resourceTypeHost:
@@ -165,7 +168,7 @@ func bulkAcknowledgeHandler(client *centreon.Client, logger *slog.Logger) func(c
 			res, anyVal := errorResult("failed to acknowledge: %s", reason)
 			return res, anyVal, nil
 		}
-		res, anyVal := successResult(logger, "centreon_resource_acknowledge", "Centreon accepted the acknowledgement of %s %d%s", in.Type, in.ID, servicesNote(in.Type, in.WithServices))
+		res, anyVal := successResult(logger, "centreon_resource_acknowledge", "Centreon accepted the request to acknowledge %s %d%s", in.Type, in.ID, servicesNote(in.Type, in.WithServices))
 		return res, anyVal, nil
 	}
 }
@@ -243,7 +246,7 @@ func bulkDowntimeHandler(client *centreon.Client, logger *slog.Logger) func(ctx 
 			res, anyVal := errorResult("failed to schedule downtime: %s", reason)
 			return res, anyVal, nil
 		}
-		res, anyVal := successResult(logger, "centreon_resource_downtime", "Centreon accepted the downtime for %s %d%s", in.Type, in.ID, servicesNote(in.Type, in.WithServices))
+		res, anyVal := successResult(logger, "centreon_resource_downtime", "Centreon accepted the request to schedule the downtime for %s %d%s", in.Type, in.ID, servicesNote(in.Type, in.WithServices))
 		return res, anyVal, nil
 	}
 }

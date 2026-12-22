@@ -31,12 +31,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `centreon_user_filter_create` takes `search_data` on a criterion, and
   `centreon_user_filter_list` returns it for the criteria that have one.
 - `centreon_resource_acknowledgement_cancel` removes the acknowledgement of a
-  host, a service or a metaservice, and with `withServices` also those of the
-  services on a host. A metaservice acknowledgement could not be removed through
-  this server before (#142).
+  host, a service or a metaservice, and with `withServices` asks Centreon to also
+  remove those of the services on a host. A metaservice acknowledgement could not
+  be removed through this server before (#142).
 - `centreon_resource_acknowledge` and `centreon_resource_downtime` take
-  `withServices`, which includes every service on the host and is refused for
-  any other type. `centreon_resource_acknowledge` also takes
+  `withServices`, which asks Centreon to include every service on the host and
+  is refused for any other type. `centreon_resource_acknowledge` also takes
   `forceActiveChecks`; without it the Centreon setting applies (#148).
 - `centreon_monitoring_resource_count` returns the exact number of resources
   that match the filters of `centreon_monitoring_resource_list`, whose total can
@@ -56,7 +56,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   acknowledged too without the result saying so (#148).
 - `centreon_resource_acknowledge` and `centreon_resource_downtime` report that
   Centreon accepted the request instead of claiming the effect, because Centreon
-  answers success even when it skips a resource the user may not act on.
+  answers success even when it skips a resource, or the services of a host, that
+  the user may not act on.
 - `centreon_monitoring_resource_list` checks `statuses`, `statusTypes` and
   `states` before calling Centreon and names the allowed values, instead of
   passing on an HTTP 500 (#147).

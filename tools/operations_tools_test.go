@@ -161,7 +161,8 @@ func assertTypeAccepted(t *testing.T, res *mcp.CallToolResult, got []recordedOp,
 // host: the host alone unless withServices is true. For an acknowledgement that
 // has to be an explicit false, because Centreon fills a missing key from a setting
 // that is on in a stock install. It also pins that withServices is refused before
-// any request for another type.
+// any request for another type, and that a result names the scope that was asked
+// for without claiming that Centreon applied it.
 func TestResourceOperationTools_WithServices(t *testing.T) {
 	rec := &opRecorder{}
 	fake := httptest.NewServer(rec)
@@ -180,21 +181,23 @@ func TestResourceOperationTools_WithServices(t *testing.T) {
 		downtime = "centreon_resource_downtime"
 	)
 	// want holds the expected value of each option key; nil means the key must be
-	// absent. A nil map means the call is refused.
+	// absent. A nil map means the call is refused. text is part of the result.
+	const refused = "withServices applies only to type host"
 	for _, tc := range []struct {
 		name string
 		tool string
 		args map[string]any
 		want map[string]any
+		text string
 	}{
-		{"acknowledge default", ack, map[string]any{"type": "host"}, map[string]any{"with_services": false, "force_active_checks": nil}},
-		{"acknowledge both set", ack, map[string]any{"type": "host", "withServices": true, "forceActiveChecks": false}, map[string]any{"with_services": true, "force_active_checks": false}},
-		{"cancel default", cancel, map[string]any{"type": "host"}, map[string]any{"with_services": false}},
-		{"cancel with services", cancel, map[string]any{"type": "host", "withServices": true}, map[string]any{"with_services": true}},
-		{"downtime with services", downtime, map[string]any{"type": "host", "withServices": true}, map[string]any{"with_services": true}},
-		{"acknowledge service refused", ack, map[string]any{"type": "service", "withServices": true}, nil},
-		{"cancel metaservice refused", cancel, map[string]any{"type": "metaservice", "withServices": true}, nil},
-		{"downtime service refused", downtime, map[string]any{"type": "service", "withServices": true}, nil},
+		{"acknowledge default", ack, map[string]any{"type": "host"}, map[string]any{"with_services": false, "force_active_checks": nil}, "accepted the request to acknowledge host 1 without its services"},
+		{"acknowledge both set", ack, map[string]any{"type": "host", "withServices": true, "forceActiveChecks": false}, map[string]any{"with_services": true, "force_active_checks": false}, "accepted the request to acknowledge host 1 and its services"},
+		{"cancel default", cancel, map[string]any{"type": "host"}, map[string]any{"with_services": false}, "accepted the request to remove any acknowledgement of host 1 without its services"},
+		{"cancel with services", cancel, map[string]any{"type": "host", "withServices": true}, map[string]any{"with_services": true}, "accepted the request to remove any acknowledgement of host 1 and its services"},
+		{"downtime with services", downtime, map[string]any{"type": "host", "withServices": true}, map[string]any{"with_services": true}, "accepted the request to schedule the downtime for host 1 and its services"},
+		{"acknowledge service refused", ack, map[string]any{"type": "service", "withServices": true}, nil, refused},
+		{"cancel metaservice refused", cancel, map[string]any{"type": "metaservice", "withServices": true}, nil, refused},
+		{"downtime service refused", downtime, map[string]any{"type": "service", "withServices": true}, nil, refused},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			args := map[string]any{"id": 1}
@@ -210,6 +213,9 @@ func TestResourceOperationTools_WithServices(t *testing.T) {
 			if err != nil {
 				t.Fatalf("CallTool returned a protocol error: %v", err)
 			}
+			if text := textOf(t, res); !strings.Contains(text, tc.text) {
+				t.Errorf("result %q lacks %q", text, tc.text)
+			}
 			assertResourceOptions(t, res, rec.requests(), tc.want)
 		})
 	}
@@ -221,7 +227,7 @@ func assertResourceOptions(t *testing.T, res *mcp.CallToolResult, got []recorded
 	t.Helper()
 	text := textOf(t, res)
 	if want == nil {
-		if !res.IsError || !strings.Contains(text, "withServices applies only to type host") || len(got) != 0 {
+		if !res.IsError || len(got) != 0 {
 			t.Errorf("IsError = %v, requests = %d, text = %q, want a refusal and no request", res.IsError, len(got), text)
 		}
 		return
